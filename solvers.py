@@ -565,6 +565,7 @@ def nsga2(
     crossover_rate: float = 0.8,
     mutation_rate: float = 0.5,
     seed: int | None = None,
+    obstacle_dist: np.ndarray | None = None,
 ) -> NSGA2Result:
     """Multi-objective grid pathfinding using NSGA-II.
 
@@ -580,7 +581,8 @@ def nsga2(
 
     t0 = time.perf_counter()
     rng = random.Random(seed)
-    obstacle_dist = compute_obstacle_distance_map(map_data)
+    if obstacle_dist is None:
+        obstacle_dist = compute_obstacle_distance_map(map_data)
 
     # First check reachability with exact shortest A*
     base_path, _, found, _ = _astar_core(map_data, start, goal)
