@@ -1,0 +1,18 @@
+map: ../data/movingai/dao-arena/arena.map
+scenario: ../data/movingai/dao-arena/arena.map.scen
+benchmark_source: https://movingai.com/benchmarks/dao/index.html
+scenario_lines: [41, 81]
+algorithms: [continuous, fixed, adaptive]
+population: 40
+generations: 30
+seeds: [11, 42, 73]
+output_dir: ../results/experiments
+environment:
+  seed: 123
+  changes:
+    - generation: 10
+      action: add
+      intensity: moderada
+    - generation: 20
+      action: toggle
+      intensity: forte

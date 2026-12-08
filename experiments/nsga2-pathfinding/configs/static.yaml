@@ -1,0 +1,7 @@
+map: ../data/demo/demo.map
+start: [1, 1]
+goal: [10, 2]
+population: 40
+generations: 30
+seed: 42
+output_dir: ../results/static
