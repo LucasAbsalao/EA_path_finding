@@ -1,0 +1,18 @@
+map: ../data/demo/demo.map
+start: [1, 1]
+goal: [10, 2]
+population: 40
+generations: 24
+seed: 42
+algorithms: [continuous, fixed, adaptive]
+output_dir: ../results/compare
+environment:
+  seed: 123
+  changes:
+    - generation: 10
+      action: add
+      intensity: moderada
+    - generation: 20
+      action: toggle
+      intensity: forte
+      region: [2, 1, 10, 7]

@@ -1,0 +1,21 @@
+map: ../../../data/street-map/Berlin_0_256.map
+scenario: ../../../data/street-scen/Berlin_0_256.map.scen
+scenario_lines: [41]
+algorithms: [continuous, fixed, adaptive]
+population: 8
+generations: 5
+seeds: [42]
+output_dir: ../results/experiments-berlin-smoke
+environment:
+  seed: 123
+  placement: targeted
+  reference_seed: 7
+  changes:
+    - generation: 2
+      action: add
+      intensity: moderada
+      region: [55, 42, 85, 64]
+    - generation: 4
+      action: add
+      intensity: forte
+      region: [55, 42, 85, 64]
