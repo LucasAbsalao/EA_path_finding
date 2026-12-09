@@ -1,0 +1,8 @@
+mode: static
+map: ../data/demo/demo.map
+scenario: ../data/demo/demo.scen
+scenario_lines: [2]
+population: 40
+generations: 30
+seeds: [11, 42, 73]
+output_dir: ../results/experiments-static

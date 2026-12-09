@@ -1,0 +1,19 @@
+mode: dynamic
+map: ../data/demo/demo.map
+scenario: ../data/demo/demo.scen
+scenario_lines: [2]
+algorithms: [continuous, fixed, adaptive]
+population: 40
+generations: 30
+seeds: [11, 42, 73]
+output_dir: ../results/experiments-engines-dynamic
+environment:
+  seed: 123
+  changes:
+    - generation: 10
+      action: add
+      intensity: moderada
+    - generation: 20
+      action: toggle
+      intensity: forte
+      region: [2, 1, 10, 7]
