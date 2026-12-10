@@ -23,22 +23,21 @@ def test_evaluate_known_routes() -> None:
     diagonal_and_turn = ((0, 1), (1, 2), (2, 2))
 
     assert evaluate_route(straight, penalties) == pytest.approx(
-        (2.0, (1 / 2 + 1 / (1 + sqrt(2)) + 1 / (1 + sqrt(5))) / 3, 0.0)
+        (2.0, (1 / 2 + 1 / (1 + sqrt(2)) + 1 / (1 + sqrt(5))) / 3)
     )
     assert evaluate_route(diagonal_and_turn, penalties) == pytest.approx(
-        (1 + sqrt(2), (1 / 2 + 1 / (1 + sqrt(5)) + 1 / (1 + sqrt(8))) / 3, 1.0)
+        (1 + sqrt(2), (1 / 2 + 1 / (1 + sqrt(5)) + 1 / (1 + sqrt(8))) / 3)
     )
-    assert evaluate_route(((0, 0),), obstacle_penalties(Grid((".",)))) == (0.0, 0.0, 0.0)
+    assert evaluate_route(((0, 0),), obstacle_penalties(Grid((".",)))) == (0.0, 0.0)
 
 
-def test_dominance_uses_all_three_minimization_objectives() -> None:
+def test_dominance_uses_both_minimization_objectives() -> None:
     values = [
-        (1.0, 4.0, 2.0), (2.0, 3.0, 1.0), (1.0, 5.0, 2.0),
-        (1.0, 4.0, 3.0), (3.0, 3.0, 1.0), (1.0, 4.0, 2.0),
+        (1.0, 4.0), (2.0, 3.0), (1.0, 5.0), (3.0, 3.0), (1.0, 4.0),
     ]
     solutions = [Solution(((i, 0),), value) for i, value in enumerate(values)]
 
-    assert nondominated(solutions) == [solutions[0], solutions[1], solutions[5]]
+    assert nondominated(solutions) == [solutions[0], solutions[1], solutions[4]]
 
 
 def test_seed_reproduces_evolution_and_preserves_valid_archive() -> None:
@@ -58,7 +57,7 @@ def test_seed_reproduces_evolution_and_preserves_valid_archive() -> None:
     assert all(validate_path(grid, solution.route, start, goal) for solution in evolved.front)
     assert len({solution.route for solution in evolved.front}) == len(evolved.front)
     assert all(len(set(solution.route)) == len(solution.route) for solution in evolved.front)
-    for i in range(3):
+    for i in range(2):
         assert min(s.objectives[i] for s in evolved.front) <= min(s.objectives[i] for s in initial.front)
 
 

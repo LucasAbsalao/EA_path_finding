@@ -71,7 +71,7 @@ def load_static_config(path: Path) -> StaticConfig:
 def write_solutions(path: Path, solutions: Sequence[Solution]) -> None:
     with path.open("w", encoding="utf-8", newline="") as file:
         writer = csv.writer(file)
-        writer.writerow(("route_id", "f1_length", "f2_obstacle_proximity", "f3_turns", "route"))
+        writer.writerow(("route_id", "f1_length", "f2_obstacle_proximity", "route"))
         for index, solution in enumerate(solutions, start=1):
             writer.writerow((index, *solution.objectives, json.dumps(solution.route)))
 
@@ -88,7 +88,7 @@ def representative_indices(solutions: Sequence[Solution]) -> list[int]:
     if len(solutions) <= 3:
         return list(range(len(solutions)))
     indices: list[int] = []
-    for objective in range(3):
+    for objective in range(2):
         best = min(range(len(solutions)), key=lambda i: solutions[i].objectives[objective])
         if best not in indices:
             indices.append(best)

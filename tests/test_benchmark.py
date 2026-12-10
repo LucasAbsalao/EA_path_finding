@@ -14,8 +14,8 @@ from matplotlib.figure import Figure
 from src.algorithms.full_path_nsga2 import run_full_path
 from src.algorithms.path_problem import evaluate_route, obstacle_penalties
 from src.algorithms.run_metrics import Solution
-from src.environment.dynamic import DynamicEnvironment
-from src.environment.movingai import load_map
+from src.environment.dynamic import ChangeSpec, DynamicEnvironment
+from src.environment.movingai import load_map, load_scenarios
 from src.experiments.astar_reference import AStarReference, compare_front
 from src.experiments.metrics import HypervolumeScale
 from src.main import DEMO_DIR, main
@@ -29,33 +29,30 @@ def read_table(folder: Path, name: str) -> list[dict[str, str]]:
 
 
 def test_hypervolume_uses_common_scale_and_ignores_dominated_points() -> None:
-    scale = HypervolumeScale((10.0, 0.5, 20.0))
-    first = (5.0, 0.25, 10.0)
-    second = (2.0, 0.4, 10.0)
-    dominated = (6.0, 0.3, 15.0)
+    scale = HypervolumeScale((10.0, 0.5))
+    first = (5.0, 0.25)
+    second = (2.0, 0.4)
+    dominated = (6.0, 0.3)
 
     assert scale.measure([]) == 0
-    assert scale.measure([first]) == pytest.approx(0.6**3)
-    assert scale.measure([first, dominated, first]) == pytest.approx(0.6**3)
-    assert scale.measure([first, second]) == pytest.approx(0.6**3 + 0.3 * 0.3 * 0.6)
+    assert scale.measure([first]) == pytest.approx(0.6**2)
+    assert scale.measure([first, dominated, first]) == pytest.approx(0.6**2)
+    assert scale.measure([first, second]) == pytest.approx(0.6**2 + 0.3 * 0.3)
     with pytest.raises(ValueError, match="limites analíticos"):
-        scale.measure([(11.0, 0.25, 10.0)])
+        scale.measure([(11.0, 0.25)])
 
 
 def test_astar_comparison_pairs_each_improvement_with_its_route_length() -> None:
-    reference = AStarReference(1, (), (10.0, 0.4, 8.0), 0.0, 0.0, 0, None, None)
+    reference = AStarReference(1, (), (10.0, 0.4), 0.0, 0.0, 0, None, None)
     same = Solution((), reference.objectives)
-    smoother = Solution((), (12.0, 0.4, 4.0))
-    farther = Solution((), (11.0, 0.3, 8.0))
-    comparison = compare_front([same, smoother, farther], reference)
+    farther = Solution((), (11.0, 0.3))
+    comparison = compare_front([same, farther], reference)
 
     assert comparison.length_delta == 0
-    assert comparison.best_smoothness_reduction_pct == pytest.approx(50)
-    assert comparison.best_smoothness_length_delta == 2
     assert comparison.best_clearance_reduction_pct == pytest.approx(25)
     assert comparison.best_clearance_length_delta == 1
     assert not comparison.dominates
-    assert compare_front([Solution((), (10.0, 0.4, 7.0))], reference).dominates
+    assert compare_front([Solution((), (10.0, 0.35))], reference).dominates
     assert compare_front([], reference).length_delta is None
 
 
@@ -113,7 +110,7 @@ def test_benchmark_artifacts_share_schedule_and_reproduce_plotted_hv(
         route = tuple(tuple(point) for point in json.loads(row["route"]))
         assert route == tuple(astar(grids[revision], start, goal))
         objectives = evaluate_route(route, penalties[revision])
-        assert [float(row[key]) for key in ("f1_length", "f2_obstacle_proximity", "f3_turns")] == pytest.approx(
+        assert [float(row[key]) for key in ("f1_length", "f2_obstacle_proximity")] == pytest.approx(
             objectives
         )
         assert float(row["hypervolume"]) == pytest.approx(scale.measure([objectives]))
@@ -133,12 +130,12 @@ def test_benchmark_artifacts_share_schedule_and_reproduce_plotted_hv(
         local = json.loads((folder / "metadata.json").read_text(encoding="utf-8"))
         assert local["algorithm_version"]["source_sha256"] == metadata["source_sha256"]
 
-    fronts: dict[tuple[str, str], list[tuple[float, float, float]]] = defaultdict(list)
+    fronts: dict[tuple[str, str], list[tuple[float, float]]] = defaultdict(list)
     for row in read_table(batch, "pareto_solutions.csv"):
         route = tuple(tuple(point) for point in json.loads(row["route"]))
         revision = int(row["environment_revision"])
         assert validate_path(grids[revision], route, start, goal)
-        objectives = (float(row["f1_length"]), float(row["f2_obstacle_proximity"]), float(row["f3_turns"]))
+        objectives = (float(row["f1_length"]), float(row["f2_obstacle_proximity"]))
         assert evaluate_route(route, penalties[revision]) == pytest.approx(objectives)
         fronts[(row["run_id"], row["generation"])].append(objectives)
 
@@ -174,6 +171,59 @@ def test_benchmark_artifacts_share_schedule_and_reproduce_plotted_hv(
     for plot in plots:
         with Image.open(plot) as image:
             image.verify()
+    assert (batch / "figures/line-2/pareto.svg").is_file()
+    index = (batch / "pareto-index.md").read_text(encoding="utf-8")
+    for run in metadata["runs"]:
+        relative = f"runs/{run['run_id']}/pareto.svg"
+        assert "<svg" in (batch / relative).read_text(encoding="utf-8")
+        assert relative in index
+
+
+def test_benchmark_replays_exact_saved_plan_for_each_scenario(tmp_path: Path) -> None:
+    grid = load_map(DEMO_DIR / "demo.map")
+    scenarios = load_scenarios(DEMO_DIR / "demo.scen")
+    paths = {}
+    for case in scenarios:
+        path = tmp_path / f"plan-{case.line_number}.json"
+        DynamicEnvironment.generate(
+            grid, case.start, case.goal, [ChangeSpec(2, "add", "moderada")], case.line_number,
+        ).save(path)
+        path.write_bytes(path.read_bytes() + b"\n")
+        paths[case.line_number] = path.name
+
+    config = tmp_path / "replay.yaml"
+    config.write_text(yaml.safe_dump({
+        "map": str(DEMO_DIR / "demo.map"), "scenario": str(DEMO_DIR / "demo.scen"),
+        "scenario_lines": list(paths), "seeds": [42], "population": 4, "generations": 2,
+        "algorithms": ["ccmo"], "output_dir": "replayed",
+        "environment": {"placement": "targeted", "schedules": paths},
+    }), encoding="utf-8")
+
+    assert main(["experiment", "--config", str(config)]) == 0
+    batch, = (tmp_path / "replayed").iterdir()
+    effective = yaml.safe_load((batch / "config.yaml").read_text(encoding="utf-8"))
+    for row in read_table(batch, "summary.csv"):
+        line = int(row["scenario_line"])
+        saved = batch / effective["environment"]["schedules"][line]
+        assert saved.read_bytes() == (tmp_path / paths[line]).read_bytes()
+        assert row["schedule_sha256"] == sha256(saved.read_bytes()).hexdigest()
+
+    effective.update(comparison_baseline=".", output_dir="with-baseline")
+    paired_config = batch / "with-baseline.yaml"
+    paired_config.write_text(yaml.safe_dump(effective), encoding="utf-8")
+    assert main(["experiment", "--config", str(paired_config)]) == 0
+    compared, = (batch / "with-baseline").iterdir()
+    paired = read_table(compared, "paired_comparison.csv")
+    assert len(paired) == 2
+    assert all(float(row["hypervolume_delta"]) == pytest.approx(0) for row in paired)
+    assert all(float(row["baseline_seconds"]) > 0 and float(row["current_seconds"]) > 0 for row in paired)
+    assert (compared / "figures/paired-hv-runtime.svg").is_file()
+    run_plot, *_ = sorted(compared.glob("runs/*/pareto.svg"))
+    assert "Lote de referência (f1 e f2)" in run_plot.read_text(encoding="utf-8")
+
+    changed = batch / effective["environment"]["schedules"][scenarios[0].line_number]
+    changed.write_bytes(changed.read_bytes() + b"\n")
+    assert main(["experiment", "--config", str(paired_config)]) == 2
 
 
 def test_static_benchmark_shares_astar_and_preserves_nsga2_front(

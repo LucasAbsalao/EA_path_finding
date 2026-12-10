@@ -21,6 +21,7 @@ from src.environment.dynamic import DynamicEnvironment
 from src.environment.movingai import load_map, load_scenarios
 
 from .astar_reference import build_references
+from .benchmark_baseline import BaselineRun, PairedResult, load_baseline
 from .benchmark_results import RunID, RunResult, combine_tables, write_csv, write_report, write_run_tables
 from .dynamic import plan_environment
 from .metrics import HypervolumeScale
@@ -50,7 +51,7 @@ def _source_sha256() -> str:
 
 def _plot_group(
     output: Path, environment: DynamicEnvironment, runs: Sequence[RunResult],
-    algorithms: Sequence[str], line: int,
+    algorithms: Sequence[str], line: int, baseline: dict[str, BaselineRun],
 ) -> None:
     from src.visualization.benchmark import plot_benchmark_pareto, plot_quality
     from src.visualization.plot import plot_routes
@@ -66,14 +67,19 @@ def _plot_group(
     for measure in ("hypervolume", "feasible_rate"):
         plot_quality(runs, algorithms, generations, output / f"{measure}.png",
                      scenario_line=line, measure=measure)
-    plot_benchmark_pareto(runs, algorithms, output / "pareto.png", scenario_line=line)
+    plot_benchmark_pareto(runs, algorithms, output / "pareto.png", scenario_line=line,
+                          baseline={run_id: ref.front for run_id, ref in baseline.items()})
 
 
 def run_benchmark(config_path: Path) -> int:
-    from src.visualization.benchmark import plot_times
+    from src.visualization.benchmark import plot_paired_results, plot_run_pareto, plot_times
     from src.visualization.plot import plot_routes
 
     values = read_yaml_config(config_path)
+    baseline_name = values.get("comparison_baseline")
+    if "comparison_baseline" in values and (not isinstance(baseline_name, str) or not baseline_name.strip()):
+        raise ValueError("comparison_baseline deve ser o caminho de um lote anterior")
+    baseline_path = (config_path.parent / baseline_name).resolve() if baseline_name else None
     scenario_name = values.get("scenario")
     if not isinstance(scenario_name, str) or not scenario_name.strip():
         raise ValueError("scenario deve ser o caminho de um arquivo .scen")
@@ -109,15 +115,29 @@ def run_benchmark(config_path: Path) -> int:
     if source is not None and (not isinstance(source, str) or not source.startswith(("https://", "http://"))):
         raise ValueError("benchmark_source deve ser uma URL HTTP(S)")
     environment_settings = None
+    saved_plans: dict[int, Path] = {}
     placement = None
     if mode == "dynamic":
         options = values.get("environment")
-        if not isinstance(options, dict) or not isinstance(options.get("changes"), list) or "schedule" in options:
-            raise ValueError("o lote usa environment.changes para gerar um plano por cenário")
-        placement = options.get("placement", "random")
-        environment_settings = {"seed": options.get("seed", 123), **options, "placement": placement}
-        if placement == "targeted":
-            environment_settings.setdefault("reference_seed", 0)
+        if not isinstance(options, dict) or "schedule" in options:
+            raise ValueError("o lote exige environment.changes ou environment.schedules")
+        if "schedules" in options:
+            paths = options["schedules"]
+            if (set(options) - {"schedules", "placement"} or not isinstance(paths, dict)
+                    or any(type(line) is not int for line in paths) or set(paths) != set(scenario_lines)
+                    or any(not isinstance(path, str) or not path.strip() for path in paths.values())):
+                raise ValueError("environment.schedules exige um caminho de plano para cada linha do lote")
+            placement = options.get("placement")
+            if placement not in (None, "random", "targeted"):
+                raise ValueError("environment.placement deve ser random ou targeted")
+            saved_plans = {line: config_path.parent / path for line, path in paths.items()}
+        else:
+            if not isinstance(options.get("changes"), list):
+                raise ValueError("o lote exige environment.changes ou environment.schedules")
+            placement = options.get("placement", "random")
+            environment_settings = {"seed": options.get("seed", 123), **options, "placement": placement}
+            if placement == "targeted":
+                environment_settings.setdefault("reference_seed", 0)
     environments = {}
     for line in scenario_lines:
         case = scenarios[line]
@@ -125,10 +145,15 @@ def run_benchmark(config_path: Path) -> int:
                 or (case.width, case.height) != (grid.width, grid.height)):
             raise ValueError(f"linha {line}: nome ou dimensões incompatíveis com o mapa do lote")
         case_config = replace(config, start=case.start, goal=case.goal)
-        environments[line] = (
-            plan_environment(grid, case_config, environment_settings) if environment_settings is not None
-            else DynamicEnvironment(grid, case.start, case.goal, 0, ())
-        )
+        if saved_plans:
+            environment = DynamicEnvironment.load(saved_plans[line], grid, case.start, case.goal)
+            if environment.changes and environment.changes[-1].spec.generation > config.generations:
+                raise ValueError("há mudanças programadas além da última geração")
+        elif environment_settings is not None:
+            environment = plan_environment(grid, case_config, environment_settings)
+        else:
+            environment = DynamicEnvironment(grid, case.start, case.goal, 0, ())
+        environments[line] = environment
     scale = HypervolumeScale.from_grid(grid)
     references_by_line = {
         line: build_references(environment, scale, scenarios[line].optimal_length)
@@ -144,6 +169,22 @@ def run_benchmark(config_path: Path) -> int:
     plans.mkdir()
     saved_map = Path(copyfile(config.map_path, inputs / config.map_path.name))
     saved_scenarios = Path(copyfile(scenario_path, inputs / scenario_path.name))
+    map_hash = sha256(saved_map.read_bytes()).hexdigest()
+    schedules = {}
+    for line, environment in environments.items():
+        schedule = plans / f"line-{line}.json"
+        if saved_plans:
+            copyfile(saved_plans[line], schedule)
+        else:
+            environment.save(schedule)
+        schedules[line] = (schedule, sha256(schedule.read_bytes()).hexdigest())
+    baseline = {}
+    if baseline_path is not None:
+        expected = {(line, name, seed): schedules[line][1]
+                    for line in scenario_lines for name in algorithms for seed in seeds}
+        baseline = load_baseline(baseline_path, expected, scale=scale, map_hash=map_hash,
+                                 population=config.population, generations=config.generations)
+
     copyfile(config_path, output / "requested_config.yaml")
     batch_config = {
         **values, "map": saved_map.relative_to(output).as_posix(),
@@ -151,44 +192,53 @@ def run_benchmark(config_path: Path) -> int:
         "mode": mode, "population": config.population, "generations": config.generations,
         "algorithms": algorithms, "engines": ["full_path"],
     }
-    if environment_settings is not None:
+    if saved_plans:
+        batch_config["environment"] = {
+            **values["environment"], "schedules": {line: f"schedules/line-{line}.json" for line in scenario_lines},
+        }
+    elif environment_settings is not None:
         batch_config["environment"] = environment_settings
+    if baseline_path is not None:
+        batch_config["comparison_baseline"] = baseline_path.as_posix()
     (output / "config.yaml").write_text(yaml.safe_dump(batch_config, sort_keys=False), encoding="utf-8")
     versions = dict(sorted((package.metadata["Name"], package.version) for package in distributions()
                            if package.metadata["Name"]))
     source_digest = _source_sha256()
     common_metadata = {
-        "format_version": 4, "mode": mode, "python": platform.python_version(), "platform": platform.platform(),
+        "format_version": 5, "mode": mode, "python": platform.python_version(), "platform": platform.platform(),
         "dependencies": versions, "source_sha256": source_digest,
         "map": {"name": saved_map.name, "width": grid.width, "height": grid.height,
-                "sha256": sha256(saved_map.read_bytes()).hexdigest(), "source": source},
+                "sha256": map_hash, "source": source},
         "scenario_file": {"name": saved_scenarios.name,
                           "sha256": sha256(saved_scenarios.read_bytes()).hexdigest()},
-        "hypervolume": {"method": "analytic-grid-bounds", "lower": [0, 0, 0], **asdict(scale)},
+        "hypervolume": {"method": "analytic-grid-bounds", "lower": [0, 0], **asdict(scale)},
         "environment_placement": placement,
     }
-    if placement == "targeted":
+    if saved_plans:
+        common_metadata["environment_replayed"] = True
+    elif placement == "targeted":
         common_metadata["environment_reference"] = {
             "engine": "full_path", "algorithm": "continuous", "seed": environment_settings["reference_seed"],
             "front": "previous-generation",
         }
+    if baseline_path is not None:
+        common_metadata["comparison_baseline"] = baseline_path.as_posix()
     results: list[RunResult] = []
     folders: list[Path] = []
     case_metadata = []
     reference_rows = []
+    paired_results = []
     print(f"Lote em {output}", flush=True)
     for line, environment in environments.items():
         scenario = scenarios[line]
-        schedule = plans / f"line-{line}.json"
-        environment.save(schedule)
-        schedule_hash = sha256(schedule.read_bytes()).hexdigest()
+        schedule, schedule_hash = schedules[line]
         references = references_by_line[line]
         for revision, reference in enumerate(references):
-            length, proximity, turns = reference.objectives
+            length, proximity = reference.objectives
             reference_rows.append({
                 "scenario_line": line, "schedule_sha256": schedule_hash,
                 "environment_revision": revision, "generation": reference.generation,
-                "f1_length": length, "f2_obstacle_proximity": proximity, "f3_turns": turns,
+                "f1_length": length, "f2_obstacle_proximity": proximity,
                 "hypervolume": reference.hypervolume, "search_seconds": reference.search_seconds,
                 "nodes_expanded": reference.nodes_expanded,
                 "movingai_optimal_length": reference.movingai_optimal_length,
@@ -202,6 +252,7 @@ def run_benchmark(config_path: Path) -> int:
         }
         case_metadata.append(case_data)
         group = []
+        group_baseline = {}
         for seed in seeds:
             for name, strategy in runs_by_algorithm.items():
                 run_id = f"line-{line}-full_path-{name}-seed-{seed}"
@@ -226,6 +277,17 @@ def run_benchmark(config_path: Path) -> int:
                 result = write_run_tables(
                     folder, identity, elapsed, monitor, metrics, scale, config.population, references,
                 )
+                reference_run = baseline.get((line, name, seed))
+                plot_run_pareto(result, folder / "pareto.svg",
+                                baseline=reference_run.front if reference_run else ())
+                if reference_run:
+                    group_baseline[run_id] = reference_run
+                    hv = result.generations[-1].hypervolume
+                    paired_results.append(PairedResult(
+                        line, name, seed, schedule_hash, reference_run.hypervolume, hv,
+                        hv - reference_run.hypervolume, reference_run.seconds, elapsed,
+                        100 * (elapsed / reference_run.seconds - 1),
+                    ))
                 group.append(result)
                 folders.append(folder)
                 final_grid = environment.changes[-1].after if environment.changes else environment.initial
@@ -244,13 +306,18 @@ def run_benchmark(config_path: Path) -> int:
                 print(f"{run_id} concluída · {monitor.history[-1].evaluations} avaliações · {elapsed:.2f} s",
                       flush=True)
         series = [run.identity.series for run in group if run.identity.seed == seeds[0]]
-        _plot_group(output / "figures" / f"line-{line}", environment, group, series, line)
+        _plot_group(output / "figures" / f"line-{line}", environment, group, series, line, group_baseline)
         results.extend(group)
 
     combine_tables(output, folders)
     write_csv(output / "astar_reference.csv", list(reference_rows[0]), reference_rows)
     plot_times(results, scenario_lines, series, output / "figures" / "runtime.png")
-    write_report(output / "report.md", saved_map.name, source, scale, results, scenario_lines, series)
+    if paired_results:
+        rows = [asdict(result) for result in paired_results]
+        write_csv(output / "paired_comparison.csv", list(rows[0]), rows)
+        plot_paired_results(paired_results, algorithms, output / "figures" / "paired-hv-runtime.png")
+    write_report(output / "report.md", saved_map.name, source, scale, results, scenario_lines, series,
+                 paired=bool(paired_results))
     _write_json(output / "metadata.json", {
         **common_metadata, "created_at_utc": timestamp.isoformat(), "population": config.population,
         "generations": config.generations, "algorithms": algorithms, "engines": ["full_path"], "seeds": seeds,

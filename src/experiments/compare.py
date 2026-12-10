@@ -28,7 +28,6 @@ class ComparisonRow:
     pareto_routes_final: int
     f1_min_final: float | None
     f2_min_final: float | None
-    f3_min_final: float | None
     replaced_individuals: int
     repair_astar_calls: int
     repair_seconds: float
@@ -64,14 +63,14 @@ def run_compare(config_path: Path) -> int:
         new_candidates = sum(new for new, _ in counts)
         reevaluations = sum(reevaluated for _, reevaluated in counts)
         minima = [min((solution.objectives[i] for solution in monitor.front), default=None)
-                  for i in range(3)]
+                  for i in range(2)]
         rows.append(ComparisonRow(
             algorithm=strategy.name, seed=config.seed, environment_seed=environment.seed,
             generations=final.generation, population=final.population,
             evaluation_budget=None if quota is None else quota * config.generations + reevaluations,
             evaluations=final.evaluations, new_candidates=new_candidates, reevaluations=reevaluations,
             feasible_final=final.feasible_population, pareto_routes_final=len(monitor.front),
-            f1_min_final=minima[0], f2_min_final=minima[1], f3_min_final=minima[2],
+            f1_min_final=minima[0], f2_min_final=minima[1],
             replaced_individuals=sum(change.replaced_individuals for change in changes),
             repair_astar_calls=sum(change.repair_astar_calls for change in changes),
             repair_seconds=sum(change.repair_seconds for change in changes),

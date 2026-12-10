@@ -32,10 +32,8 @@ class Generation:
     pareto_routes: int
     f1_min: float | None
     f2_min: float | None
-    f3_min: float | None
     f1_mean: float | None
     f2_mean: float | None
-    f3_mean: float | None
     auxiliary_evaluations: int = 0
 
 

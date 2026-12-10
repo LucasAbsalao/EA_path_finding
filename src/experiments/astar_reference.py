@@ -56,9 +56,6 @@ def build_references(
 class FrontComparison:
     minimum_length: float | None = None
     length_delta: float | None = None
-    best_smoothness_turns: float | None = None
-    best_smoothness_reduction_pct: float | None = None
-    best_smoothness_length_delta: float | None = None
     best_clearance_penalty: float | None = None
     best_clearance_reduction_pct: float | None = None
     best_clearance_length_delta: float | None = None
@@ -68,10 +65,9 @@ class FrontComparison:
 def compare_front(front: Sequence[Solution], reference: AStarReference) -> FrontComparison:
     if not front:
         return FrontComparison()
-    length, exposure, turns = reference.objectives
+    length, exposure = reference.objectives
     shortest = min(solution.objectives[0] for solution in front)
-    smoothest = min((s.objectives for s in front), key=lambda f: (f[2], f[0], f[1]))
-    safest = min((s.objectives for s in front), key=lambda f: (f[1], f[0], f[2]))
+    safest = min((s.objectives for s in front), key=lambda f: (f[1], f[0]))
     dominates = any(
         all(value <= baseline + 1e-9 for value, baseline in zip(s.objectives, reference.objectives))
         and any(value < baseline - 1e-9 for value, baseline in zip(s.objectives, reference.objectives))
@@ -80,9 +76,6 @@ def compare_front(front: Sequence[Solution], reference: AStarReference) -> Front
     return FrontComparison(
         minimum_length=shortest,
         length_delta=shortest - length,
-        best_smoothness_turns=smoothest[2],
-        best_smoothness_reduction_pct=100 * (turns - smoothest[2]) / turns if turns else None,
-        best_smoothness_length_delta=smoothest[0] - length,
         best_clearance_penalty=safest[1],
         best_clearance_reduction_pct=100 * (exposure - safest[1]) / exposure if exposure else None,
         best_clearance_length_delta=safest[0] - length,

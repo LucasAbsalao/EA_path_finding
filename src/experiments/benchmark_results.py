@@ -104,7 +104,7 @@ def write_run_tables(
         "feasible_rate": final.feasible_rate, "pareto_routes": len(monitor.front),
         "hypervolume": final.hypervolume,
         **{f"f{i + 1}_min_final": min((s.objectives[i] for s in monitor.front), default=None)
-           for i in range(3)},
+           for i in range(2)},
         "repair_astar_calls": sum(change.repair_astar_calls for change in changes),
         "repair_seconds": sum(change.repair_seconds for change in changes),
         "environment_revision": final.environment_revision,
@@ -158,17 +158,17 @@ def write_run_tables(
     write_csv(output / "changes.csv", change_columns, change_rows)
 
     columns = [*key, "generation", "environment_revision", "route_id", "f1_length",
-               "f2_obstacle_proximity", "f3_turns", "route"]
+               "f2_obstacle_proximity", "route"]
 
     def solution_rows() -> Iterable[dict[str, Any]]:
         for point, front in zip(points, fronts, strict=True):
             ordered = sorted(front, key=lambda solution: (solution.objectives, solution.route))
             for index, solution in enumerate(ordered, start=1):
-                f1, f2, f3 = solution.objectives
+                f1, f2 = solution.objectives
                 yield {
                     **key, "generation": point.stats.generation,
                     "environment_revision": point.environment_revision, "route_id": index,
-                    "f1_length": f1, "f2_obstacle_proximity": f2, "f3_turns": f3,
+                    "f1_length": f1, "f2_obstacle_proximity": f2,
                     "route": json.dumps(solution.route, separators=(",", ":")),
                 }
 
@@ -195,7 +195,7 @@ def combine_tables(output: Path, run_dirs: Sequence[Path]) -> None:
 
 def write_report(
     path: Path, map_name: str, source: str | None, scale: HypervolumeScale,
-    results: Sequence[RunResult], scenarios: Sequence[int], algorithms: Sequence[str],
+    results: Sequence[RunResult], scenarios: Sequence[int], algorithms: Sequence[str], *, paired: bool = False,
 ) -> None:
     def display_median(values: Iterable[float], digits: int) -> str:
         sample = list(values)
@@ -218,9 +218,9 @@ def write_report(
         "A mesma busca é compartilhada entre as sementes e estratégias de cada cenário. "
         "O tempo informado cobre a busca, e os nós expandidos contam os nós cujos vizinhos foram examinados.",
         "",
-        "| Linha | Geração inicial da revisão | Comprimento | Proximidade | Giros | HV | Tempo (s) | "
+        "| Linha | Geração inicial da revisão | Comprimento | Proximidade | HV | Tempo (s) | "
         "Nós expandidos | Referência Moving AI | Confere |",
-        "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
+        "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
     ]
     for case in scenarios:
         run = groups[case, algorithms[0]][0]
@@ -228,23 +228,23 @@ def write_report(
             reference = point.reference
             if point.stats.generation != reference.generation:
                 continue
-            length, proximity, turns = reference.objectives
+            length, proximity = reference.objectives
             expected = reference.movingai_optimal_length
             match = "—" if reference.movingai_match is None else ("Sim" if reference.movingai_match else "Não")
             expected_text = "—" if expected is None else f"{expected:.5f}"
             lines.append(
-                f"| {case} | {reference.generation} | {length:.5f} | {proximity:.5f} | {turns:.0f} | "
+                f"| {case} | {reference.generation} | {length:.5f} | {proximity:.5f} | "
                 f"{reference.hypervolume:.6f} | {reference.search_seconds:.6f} | {reference.nodes_expanded} | "
                 f"{expected_text} | {match} |"
             )
     lines += [
         "", "## Resultados finais", "",
-        "Os valores da tabela são medianas. Os mínimos de f1, f2 e f3 são obtidos "
+        "Os valores da tabela são medianas. Os mínimos de f1 e f2 são obtidos "
         "separadamente em cada frente final. As chamadas ao A* contam buscas efetivas.",
         "",
-        "| Linha do cenário | Motor / estratégia | HV | f1 mínimo | f2 mínimo | f3 mínimo | "
+        "| Linha do cenário | Motor / estratégia | HV | f1 mínimo | f2 mínimo | "
         "Rotas viáveis distintas na população | Candidatos novos | Reavaliações | Avaliações | A* | Tempo (s) |",
-        "| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for case in scenarios:
         for name in algorithms:
@@ -253,7 +253,7 @@ def write_report(
             objectives = [
                 display_median((min(s.objectives[i] for s in run.final_front)
                                 for run in group if run.final_front), 5)
-                for i in range(3)
+                for i in range(2)
             ]
             values = [
                 str(case), name, display_median((g.hypervolume for g in finals), 6), *objectives,
@@ -271,13 +271,12 @@ def write_report(
         "Cada ganho percentual usa a rota que minimiza aquele objetivo e sua diferença de comprimento. "
         "As colunas numéricas resumem as seeds por mediana. A dominância é uma contagem de execuções.",
         "",
-        "| Linha | Estratégia | Diferença do menor comprimento | Ganho em suavidade (%) | "
-        "Diferença de comprimento da mais suave | Redução da proximidade (%) | "
+        "| Linha | Estratégia | Diferença do menor comprimento | Redução da proximidade (%) | "
         "Diferença de comprimento da mais afastada | Dominou A* |",
-        "| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| ---: | --- | ---: | ---: | ---: | ---: |",
     ]
     metrics = (
-        ("length_delta", 5), ("best_smoothness_reduction_pct", 2), ("best_smoothness_length_delta", 5),
+        ("length_delta", 5),
         ("best_clearance_reduction_pct", 2), ("best_clearance_length_delta", 5),
     )
     for (case, name), group in groups.items():
@@ -292,24 +291,29 @@ def write_report(
         write_recovery_report(lines, groups, display_median)
     lines += [
         "", "## Método e limites", "",
-        f"- O hipervolume divide f1, f2 e f3 por `{scale.upper}`, respectivamente, "
+        f"- O hipervolume divide f1 e f2 por `{scale.upper}`, respectivamente, "
         f"e usa a referência normalizada `{scale.reference}` em toda a rodada. "
         "O hipervolume do A* usa apenas a sua rota de menor comprimento.",
         "- Os percentuais ficam vazios quando o objetivo de referência vale zero. "
         "O confronto usa as mesmas funções objetivo para todas as rotas.",
-        "- Cada estratégia recebe a mesma cota de novos candidatos por geração. As reavaliações de pais "
-        "são contabilizadas à parte e podem variar. A contagem de buscas A* inclui a "
+        "- As estratégias de uma população recebem a mesma cota de novos candidatos por geração. "
+        "O CCMO avalia rotas em duas populações. A contagem de buscas A* inclui a "
         "amostragem, cruzamento e mutação, o que pode diferir mesmo sob o mesmo orçamento. "
         "As buscas de referência são medidas separadamente.",
         "- Os cenários e as seeds são pareados entre estratégias. As tabelas são descritivas. "
         "As repetições compartilham o mesmo mapa e os planos por cenário, e os tempos dependem da máquina.",
         "", "## Figuras", "",
         "- [Tempo por algoritmo](figures/runtime.png)",
+        "- [Fronteira de Pareto de cada execução](pareto-index.md)",
     ]
+    if paired:
+        lines.append("- [Diferenças pareadas de hipervolume e tempo](figures/paired-hv-runtime.svg) · "
+                     "[Dados pareados](paired_comparison.csv)")
     for case in scenarios:
         lines.append(
             f"- Linha {case} · [hipervolume](figures/line-{case}/hypervolume.png) · "
-            f"[viabilidade](figures/line-{case}/feasible_rate.png) · [frentes](figures/line-{case}/pareto.png)"
+            f"[viabilidade](figures/line-{case}/feasible_rate.png) · "
+            f"[frentes de atingimento de 50%](figures/line-{case}/pareto.svg)"
         )
     lines += [
         "", "[Rotas e custos da referência A*](astar_reference.csv) · "
@@ -317,6 +321,16 @@ def write_report(
         "[Mudanças](changes.csv) · [Frentes observadas](pareto_solutions.csv) · [Metadados](metadata.json)", "",
     ]
     path.write_text("\n".join(lines), encoding="utf-8")
+    index = [
+        "# Fronteiras de Pareto por execução", "",
+        "| Linha do cenário | Estratégia | Semente | Gráfico |",
+        "| ---: | --- | ---: | --- |",
+    ]
+    for run in results:
+        identity = run.identity
+        index.append(f"| {identity.scenario_line} | {identity.algorithm} | {identity.seed} | "
+                     f"[Pareto final](runs/{identity.run_id}/pareto.svg) |")
+    path.with_name("pareto-index.md").write_text("\n".join(index) + "\n", encoding="utf-8")
 
 
 def write_recovery_report(
