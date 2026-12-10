@@ -68,13 +68,12 @@ Seja `P = (p₀, …, pₘ)` uma rota válida com `m` movimentos e `Δᵢ = pᵢ
 | --- | --- |
 | **f1 · Comprimento** | `f1(P) = Σᵢ₌₁…ₘ ‖Δᵢ‖₂`. Um passo ortogonal custa 1 e uma diagonal custa √2. |
 | **f2 · Proximidade a obstáculos** | `f2(P) = [Σᵢ₌₀…ₘ 1 / (1 + d(pᵢ))] / (m + 1)`, onde `d(p) = minᵦ∈B ‖p − b‖₂` e `B` contém as células `@`, `O` e `T` da grade. Se `B` for vazio, `f2(P) = 0`. |
-| **f3 · Mudanças de direção** | Numere as oito direções consecutivas de 0 a 7, começando em `(1, 0)` e seguindo por `(1, 1)`. Se `kᵢ` é o índice da direção de `Δᵢ` e `aᵢ = abs(kᵢ₊₁ − kᵢ)`, então `f3(P) = Σᵢ₌₁…ₘ₋₁ min(aᵢ, 8 − aᵢ)`. Cada unidade equivale a 45° de mudança. Rotas com menos de dois movimentos têm `f3(P) = 0`. |
 
 A distância a obstáculos é calculada uma vez por mapa com a transformada de
 distância euclidiana do SciPy. O contorno externo e as transições entre solo
 e água seguem as regras de movimento do A*. A penalidade `f2` usa os símbolos
 bloqueados presentes na grade. Valores menores representam rotas mais curtas,
-menos expostas ou mais suaves, respectivamente.
+e menos expostas, respectivamente.
 
 ### População, evolução e arquivo
 
@@ -94,15 +93,15 @@ menos expostas ou mais suaves, respectivamente.
 
 O exemplo escreve em `results/static/`:
 
-- `solutions.csv` contém as soluções não dominadas, os três objetivos e as
+- `solutions.csv` contém as soluções não dominadas, os dois objetivos e as
   coordenadas da rota codificadas em JSON.
 - `routes.png` mostra até três rotas distintas. A escolha prioriza o mínimo
   de cada objetivo e completa as vagas com outras rotas da fronteira.
-- `pareto.png` mostra as três projeções bidimensionais da fronteira calculada
-  nos três objetivos. As rotas destacadas usam as mesmas cores do mapa.
+- `pareto.png` mostra a fronteira de Pareto nos eixos f1 e f2. As rotas
+  destacadas usam as mesmas cores do mapa.
 - `history.csv` registra avaliações totais e viáveis, novas rotas, rotas
   distintas e duplicadas, tamanho do arquivo de Pareto e mínimos e médias
-  dos três objetivos na população viável. A diversidade é a razão entre
+  dos dois objetivos na população viável. A diversidade é a razão entre
   rotas distintas e indivíduos viáveis na população de cada geração.
 
 ## NSGA-II em ambiente dinâmico
@@ -285,7 +284,7 @@ usam o mapa de demonstração incluído. Use `map`, `scenario` e
 `scenario_lines` para selecionar outros casos. O modo padrão `dynamic`
 usa `environment.changes` e compara as três respostas à mudança. Em ambos
 os modos, a referência A* é calculada uma vez por cenário e revisão
-efetiva do mapa, com a origem e o destino da tarefa. Os mesmos três
+efetiva do mapa, com a origem e o destino da tarefa. Os mesmos dois
 objetivos avaliam as rotas do A* e do NSGA-II.
 
 O motor de rotas completas é usado em `static`, `dynamic`, `compare` e
@@ -312,6 +311,11 @@ Um plano imutável é gerado por cenário e reutilizado por todas as
 estratégias e seeds desse cenário. Os planos podem diferir entre cenários
 porque cada par de extremos precisa permanecer livre e conectado.
 O SHA-256 do plano em cada linha dos CSVs identifica esse pareamento.
+Para repetir um lote com planos já gravados, use `environment.schedules`
+com um caminho para cada linha de `scenario_lines`, por exemplo
+`schedules: {41: schedules/line-41.json, 81: schedules/line-81.json}`.
+Os caminhos partem da pasta do YAML. O lote copia os planos preservando
+seus hashes. `environment.placement` pode identificar o modo do plano salvo.
 O lote exige que o nome e as dimensões de cada cenário correspondam ao
 mapa em sua resolução original. O comando `validate` continua disponível
 para cenários que exigem redimensionamento.
@@ -319,7 +323,7 @@ para cenários que exigem redimensionamento.
 ### Hipervolume
 
 O hipervolume é calculado pelo indicador `HV` do pymoo sobre o arquivo
-não dominado observado ao fim de cada geração no mapa vigente. Os três
+não dominado observado ao fim de cada geração no mapa vigente. Os dois
 objetivos são os mesmos da seção de NSGA-II estático. Seja `C = largura × altura`.
 A normalização usa limite inferior zero em cada eixo e divide os valores
 originais por estes limites superiores:
@@ -328,15 +332,14 @@ originais por estes limites superiores:
 | --- | --- | --- |
 | f1 | `√2 × max(1, C − 1)` | Uma rota simples faz no máximo `C − 1` passos. |
 | f2 | `0,5` | Em uma célula viável, a distância ao obstáculo mais próximo é pelo menos 1. |
-| f3 | `4 × max(1, C − 2)` | Há no máximo `C − 2` mudanças, cada uma de até quatro unidades de 45°. |
 
-A referência normalizada é **`[1.1, 1.1, 1.1]`**, conforme registrada no
+A referência normalizada é **`[1.1, 1.1]`**, conforme registrada no
 JSON. A margem mantém a
 referência acima dos limites normalizados. Uma frente vazia recebe HV zero.
-O HV é um volume dominado em unidades normalizadas, com teto de 1,331.
+O HV mede a área dominada em unidades normalizadas, com teto de 1,21.
 Compare valores somente quando os limites e o ponto de referência
 coincidirem. Os limites são analíticos e podem comprimir a variação de
-comprimento e suavidade em grades grandes. Interprete o HV junto aos
+comprimento em grades grandes. Interprete o HV junto aos
 objetivos originais. O comprimento de referência do Moving AI é uma medida
 do mapa inicial, e as frentes exportadas são aproximações observadas.
 [Indicador de hipervolume do pymoo](https://pymoo.org/misc/indicators.html#hypervolume)
@@ -347,8 +350,10 @@ Cada comando cria uma pasta única sob `output_dir`. A raiz contém
 `requested_config.yaml`, um `config.yaml` com caminhos para as cópias
 arquivadas em `inputs/`, e os planos compartilhados em `schedules/`.
 `runs/` contém uma pasta por cenário, algoritmo e seed. Cada uma retém o
-YAML efetivo, uma cópia exata do plano, os arquivos de resultados e o
-mapa com até três rotas da frente final. Use o comando `static` ou
+YAML efetivo, uma cópia exata do plano, os arquivos de resultados, o
+mapa com até três rotas da frente final e `pareto.svg` com os objetivos
+f1 e f2 e a referência A*. O arquivo `pareto-index.md` reúne os links para
+os gráficos individuais. Use o comando `static` ou
 `dynamic` com `--config CAMINHO/config.yaml` para reexecutar o YAML
 individual no modo correspondente.
 
@@ -363,7 +368,7 @@ individual no modo correspondente.
 
 Campos `vs_astar_*` registram a diferença de comprimento, a redução
 percentual de cada penalidade e se alguma rota da frente domina o A*.
-O ganho em suavidade ou proximidade acompanha a diferença de comprimento
+A redução da proximidade acompanha a diferença de comprimento
 da mesma rota. Percentuais ficam vazios quando a referência vale zero.
 
 O tempo de execução mede a otimização e o monitoramento. Exclui as buscas
@@ -377,10 +382,23 @@ em `changes.csv` descrevem apenas as transições.
 Em `figures/`, os mapas antes e depois usam as mesmas edições registradas
 no plano. As curvas de HV e viabilidade mostram a mediana por geração
 e a faixa entre mínimo e máximo das seeds. As linhas verticais marcam
-eventos programados. O gráfico de HV inclui a série do A* e a comparação
-de Pareto mostra a referência do mapa final junto às frentes. O gráfico de tempo mostra cada execução
+eventos programados. O gráfico de HV inclui a série do A*. Em cada cenário,
+`pareto.svg` e `pareto.png` mostram a fronteira de atingimento de 50% por
+estratégia. Para cada limite de comprimento, a curva mostra a menor
+exposição alcançada por pelo menos metade das sementes. O gráfico de tempo mostra cada execução
 e a mediana por estratégia e cenário. `report.md` resume os resultados
 finais e as medidas de recuperação a partir dos mesmos dados.
+
+Para comparar com um lote já concluído, acrescente `comparison_baseline`
+ao YAML, apontando para a pasta que contém `metadata.json`, `summary.csv`
+e `pareto_solutions.csv`. O pareamento usa cenário, estratégia e semente
+e exige o mesmo mapa, população, número de gerações, planos de obstáculos
+e escala 2D. Use `environment.schedules` para reaplicar os planos arquivados.
+O benchmark projeta as frentes da referência em f1 e f2, sobrepõe os dois lotes
+nos gráficos de Pareto e gera `paired_comparison.csv` e
+`figures/paired-hv-runtime.svg` com as diferenças pareadas de hipervolume
+e tempo. Os pontos do resumo mostram medianas, e os segmentos vão do
+percentil 25 ao 75.
 
 ### Limitações científicas
 
@@ -390,7 +408,7 @@ mapas, mudanças e orçamentos. Os algoritmos são pareados dentro de cada
 cenário e seed. Os tempos dependem do hardware e da ordem de execução.
 A troca de mapa redefine a viabilidade e o arquivo de Pareto, de modo que
 as variações nas curvas podem refletir tanto a dificuldade da mudança
-quanto a resposta da estratégia. Os mínimos dos três objetivos podem vir
+quanto a resposta da estratégia. Os mínimos dos dois objetivos podem vir
 de rotas diferentes.
 
 ## Leitura de benchmarks e A*

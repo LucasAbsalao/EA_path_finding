@@ -68,8 +68,8 @@ class FullPathRun:
             route_diversity=distinct / size, evaluations=self.evaluations, astar_calls=calls,
             feasible_evaluations=self.evaluations, unique_evaluated_routes=unique,
             duplicate_evaluated_routes=self.evaluations - unique, new_evaluated_routes=self._new_routes,
-            pareto_routes=len(self.front), f1_min=minima[0], f2_min=minima[1], f3_min=minima[2],
-            f1_mean=means[0], f2_mean=means[1], f3_mean=means[2],
+            pareto_routes=len(self.front), f1_min=minima[0], f2_min=minima[1],
+            f1_mean=means[0], f2_mean=means[1],
             auxiliary_evaluations=auxiliary_evaluations,
         ))
         if self.front_history is not None:
@@ -95,7 +95,7 @@ def prepare_run(
     if baseline is None:
         raise ValueError("origem e destino estão desconectados")
     survival = RankAndCrowding()
-    problem = Problem(n_obj=3)
+    problem = Problem(n_obj=2)
 
     def rank(candidates: Population, limit: int) -> Population:
         return survival.do(problem, candidates, n_survive=limit, random_state=selection_rng)

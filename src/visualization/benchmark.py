@@ -1,16 +1,23 @@
 """Gráficos a partir das métricas efetivamente exportadas pelo benchmark."""
 
 from collections.abc import Sequence
-from itertools import combinations
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.axes import Axes
+from matplotlib.lines import Line2D
 from matplotlib.ticker import MaxNLocator, PercentFormatter
 
+from src.algorithms.path_problem import Objectives
+from src.experiments.benchmark_baseline import PairedResult
 from src.experiments.benchmark_results import RunResult
 
 from .pareto import OBJECTIVE_LABELS
+
+CURRENT = "#215eac"
+BASELINE = "#a34d13"
+ASTAR = "#292e35"
 
 STYLES = {
     "full_path / nsga2": ("#ab527b", "D"),
@@ -54,26 +61,111 @@ def plot_quality(
         plt.close(figure)
 
 
+def _front(points: Sequence[Objectives]) -> np.ndarray:
+    selected = []
+    best_exposure = np.inf
+    for length, exposure in sorted(set(points)):
+        if exposure < best_exposure:
+            selected.append((length, exposure))
+            best_exposure = exposure
+    return np.asarray(selected, dtype=float).reshape(-1, 2)
+
+
+def _attainment(fronts: Sequence[np.ndarray], lengths: np.ndarray) -> np.ndarray:
+    """Menor exposição atingida por pelo menos metade das sementes."""
+    exposures = np.full((len(fronts), len(lengths)), np.inf)
+    for values, front in zip(exposures, fronts, strict=True):
+        indices = np.searchsorted(front[:, 0], lengths, side="right") - 1
+        covered = indices >= 0
+        values[covered] = front[indices[covered], 1]
+    index = (len(fronts) - 1) // 2
+    selected = np.partition(exposures, index, axis=0)[index]
+    finite = np.isfinite(selected)
+    return np.column_stack((lengths[finite], selected[finite]))
+
+
+def _draw_front(axis: Axes, front: np.ndarray, right: float, *, baseline: bool = False, points: bool = False) -> None:
+    if not len(front):
+        return
+    color = BASELINE if baseline else CURRENT
+    axis.step(np.r_[front[:, 0], right], np.r_[front[:, 1], front[-1, 1]], where="post",
+              color=color, linestyle="--" if baseline else "-", linewidth=1.6, zorder=2.2 if baseline else 2)
+    if points:
+        axis.scatter(*front.T, color=color, marker="o" if baseline else "+", s=22, linewidth=1, zorder=3)
+
+
+def _pareto_legend(baseline: bool) -> list[Line2D]:
+    handles = [
+        Line2D([], [], color=CURRENT, label="Lote atual"),
+        Line2D([], [], color=ASTAR, marker="x", linestyle="", label="A* no mapa final"),
+    ]
+    if baseline:
+        handles.insert(0, Line2D([], [], color=BASELINE, linestyle="--", label="Lote de referência (f1 e f2)"))
+    return handles
+
+
+def _pareto_axes(axis: Axes, points: np.ndarray, reference: Objectives) -> float:
+    lower, upper = points.min(axis=0), points.max(axis=0)
+    margin = np.maximum((upper - lower) * 0.07, (0.1, 0.001))
+    axis.set_xlim(max(0, lower[0] - margin[0]), upper[0] + margin[0])
+    axis.set_ylim(max(0, lower[1] - margin[1]), upper[1] + margin[1])
+    axis.scatter(*reference, color=ASTAR, marker="x", s=45, zorder=4)
+    axis.grid(alpha=0.2)
+    axis.set_axisbelow(True)
+    return axis.get_xlim()[1]
+
+
+def plot_run_pareto(run: RunResult, output: Path, *, baseline: Sequence[Objectives] = ()) -> None:
+    current, previous = _front([s.objectives for s in run.final_front]), _front(baseline)
+    reference = run.generations[-1].reference.objectives
+    figure, axis = plt.subplots(figsize=(6, 4), layout="constrained")
+    try:
+        right = _pareto_axes(axis, np.vstack((current, previous, reference)), reference)
+        _draw_front(axis, current, right, points=True)
+        _draw_front(axis, previous, right, baseline=True, points=True)
+        identity = run.identity
+        axis.set(title=f"{identity.algorithm} · Linha {identity.scenario_line} · Semente {identity.seed}",
+                 xlabel=OBJECTIVE_LABELS[0], ylabel=OBJECTIVE_LABELS[1])
+        axis.legend(handles=_pareto_legend(bool(baseline)), fontsize=8)
+        figure.savefig(output)
+    finally:
+        plt.close(figure)
+
+
 def plot_benchmark_pareto(
     runs: Sequence[RunResult], algorithms: Sequence[str], output: Path, *, scenario_line: int,
+    baseline: dict[str, tuple[Objectives, ...]] | None = None,
 ) -> None:
-    figure, axes = plt.subplots(1, 3, figsize=(12, 4.5), layout="constrained")
+    current = {run.identity.run_id: _front([s.objectives for s in run.final_front]) for run in runs}
+    previous = {run_id: _front(front) for run_id, front in (baseline or {}).items()}
+    reference = runs[0].generations[-1].reference.objectives
+    points = np.vstack((reference, *current.values(), *previous.values()))
+    lengths = np.unique(points[:, 0])
+    columns = min(len(algorithms), 2)
+    rows = (len(algorithms) + columns - 1) // columns
+    figure = plt.figure(figsize=(5 * columns, 3 * rows + 0.8), layout="constrained")
     try:
-        figure.suptitle(f"Frentes finais por seed · Cenário da linha {scenario_line}")
-        reference = runs[0].generations[-1].reference.objectives
-        for axis, (i, j) in zip(axes, combinations(range(3), 2)):
-            for name in algorithms:
-                color, marker = STYLES[name]
-                points = sorted({solution.objectives for run in runs if run.identity.series == name
-                                 for solution in run.final_front})
-                axis.scatter([p[i] for p in points], [p[j] for p in points], label=name, color=color,
-                             marker=marker, s=24, alpha=0.6)
-            axis.scatter(reference[i], reference[j], label="Referência A*", color="#2c3439",
-                         marker="x", s=64, zorder=3)
-            axis.set(xlabel=OBJECTIVE_LABELS[i], ylabel=OBJECTIVE_LABELS[j])
-            axis.grid(alpha=0.18)
-        axes[0].legend()
+        figure.suptitle(f"Fronteiras de atingimento de 50% · Linha {scenario_line}")
+        layout = figure.add_gridspec(rows + 1, columns, height_ratios=(0.16, *([1] * rows)))
+        legend = figure.add_subplot(layout[0, :])
+        legend.set_axis_off()
+        legend.legend(handles=_pareto_legend(bool(previous)), loc="center", frameon=False,
+                      ncols=3 if previous else 2)
+        axes = layout[1:, :].subgridspec(rows, columns).subplots(sharex=True, sharey=True, squeeze=False)
+        for axis, algorithm in zip(axes.flat, algorithms):
+            run_ids = [run.identity.run_id for run in runs if run.identity.series == algorithm]
+            right = _pareto_axes(axis, points, reference)
+            _draw_front(axis, _attainment([current[run_id] for run_id in run_ids], lengths), right)
+            if previous:
+                _draw_front(axis, _attainment([previous[run_id] for run_id in run_ids], lengths),
+                            right, baseline=True)
+            axis.set_title(algorithm.split(" / ")[-1])
+        for axis in list(axes.flat)[len(algorithms):]:
+            axis.set_axis_off()
+        figure.supxlabel(OBJECTIVE_LABELS[0])
+        figure.supylabel(OBJECTIVE_LABELS[1])
         figure.savefig(output, dpi=150)
+        figure.savefig(output.with_suffix(".svg"))
     finally:
         plt.close(figure)
 
@@ -98,5 +190,30 @@ def plot_times(
             axis.grid(axis="y", alpha=0.18)
         axes[0][0].set_ylabel("Tempo (s)")
         figure.savefig(output, dpi=150)
+    finally:
+        plt.close(figure)
+
+
+def plot_paired_results(samples: Sequence[PairedResult], algorithms: Sequence[str], output: Path) -> None:
+    figure, axes = plt.subplots(1, 2, figsize=(9, max(3.2, len(algorithms) * 0.48 + 1.5)),
+                                sharey=True, layout="constrained")
+    try:
+        figure.suptitle("Diferenças pareadas · lote atual em relação à referência")
+        for axis, (field, label) in zip(axes, (
+            ("hypervolume_delta", "Diferença de hipervolume final em 2D"),
+            ("time_change_pct", "Variação do tempo por execução (%)"),
+        ), strict=True):
+            for row, algorithm in enumerate(algorithms):
+                values = [getattr(sample, field) for sample in samples if sample.algorithm == algorithm]
+                lower, center, upper = np.percentile(values, (25, 50, 75))
+                axis.hlines(row, lower, upper, color=CURRENT, linewidth=2)
+                axis.scatter(center, row, color=CURRENT, s=25, zorder=3)
+            axis.axvline(0, color=ASTAR, linewidth=0.9, linestyle="--")
+            axis.grid(axis="x", alpha=0.2)
+            axis.set_xlabel(label)
+        axes[0].set_yticks(range(len(algorithms)), algorithms)
+        axes[0].invert_yaxis()
+        figure.savefig(output, dpi=150)
+        figure.savefig(output.with_suffix(".svg"))
     finally:
         plt.close(figure)
