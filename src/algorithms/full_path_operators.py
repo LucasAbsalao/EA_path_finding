@@ -50,14 +50,16 @@ class RouteSearch:
         return tuple(path) if path is not None else None
 
 
-def sample_routes(search: RouteSearch, baseline: Route, count: int, rng: Random) -> list[Route]:
+def sample_routes(
+    search: RouteSearch, baseline: Route, count: int, rng: Random, *, extra_noise: float = 0,
+) -> list[Route]:
     routes = []
     for index in range(count):
         if index < len(CLEARANCE_WEIGHTS):
             weight, noise = CLEARANCE_WEIGHTS[index], rng.uniform(0, 0.25)
         else:
             weight, noise = rng.uniform(0, 25), rng.uniform(0.2, 2)
-        routes.append(search.weighted(baseline[0], baseline[-1], weight, noise, rng) or baseline)
+        routes.append(search.weighted(baseline[0], baseline[-1], weight, noise + extra_noise, rng) or baseline)
     return routes
 
 
@@ -76,7 +78,9 @@ def remove_loops(path: Route) -> Route:
     return tuple(route)
 
 
-def crossover(first: Route, second: Route, search: RouteSearch, rng: Random) -> tuple[Route, Route]:
+def crossover(
+    first: Route, second: Route, search: RouteSearch, rng: Random, *, coincident_only: bool = False,
+) -> tuple[Route, Route]:
     if min(len(first), len(second)) <= 2:
         return first, second
     second_indices = {point: i for i, point in enumerate(second[1:-1], start=1)}
@@ -85,6 +89,8 @@ def crossover(first: Route, second: Route, search: RouteSearch, rng: Random) -> 
     if common:
         i, j = rng.choice(common)
         return remove_loops(first[:i] + second[j:]), remove_loops(second[:j] + first[i:])
+    if coincident_only:
+        return first, second
 
     i = rng.randrange(1, len(first) - 1)
     j = rng.randrange(1, len(second) - 1)
@@ -96,14 +102,16 @@ def crossover(first: Route, second: Route, search: RouteSearch, rng: Random) -> 
     )
 
 
-def mutate(path: Route, search: RouteSearch, rng: Random) -> Route:
+def mutate(path: Route, search: RouteSearch, rng: Random, *, noise_only: bool = False) -> Route:
     if len(path) <= 3:
         return path
     span = rng.randint(2, min(len(path) - 1, max(6, len(path) // 3)))
     i = rng.randrange(len(path) - span)
     j = i + span
-    mode = rng.random()
-    if mode < 0.35:
+    mode = rng.random() if not noise_only else 1.0
+    if noise_only:
+        weight, noise = 0.0, rng.uniform(0.5, 2.5)
+    elif mode < 0.35:
         weight, noise = 0.0, 0.0
     elif mode < 0.70:
         weight, noise = rng.uniform(1, 20), rng.uniform(0, 0.5)

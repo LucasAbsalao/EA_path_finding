@@ -6,7 +6,7 @@ from pathlib import Path
 from time import perf_counter
 
 from src.algorithms.full_path_nsga2 import run_full_path
-from src.algorithms.response import STRATEGIES, parse_strategy
+from src.algorithms.response import CCMOResponse, STRATEGIES, parse_strategy
 from src.algorithms.run_metrics import candidate_counts
 
 from .dynamic import load_environment, write_run_outputs
@@ -20,7 +20,7 @@ class ComparisonRow:
     environment_seed: int
     generations: int
     population: int
-    evaluation_budget: int
+    evaluation_budget: int | None
     evaluations: int
     new_candidates: int
     reevaluations: int
@@ -33,6 +33,8 @@ class ComparisonRow:
     repair_astar_calls: int
     repair_seconds: float
     run_seconds: float
+    auxiliary_evaluations: int
+    total_evaluations: int
 
 
 def run_compare(config_path: Path) -> int:
@@ -57,7 +59,8 @@ def run_compare(config_path: Path) -> int:
         )
         elapsed = perf_counter() - started
         final = monitor.history[-1]
-        counts = candidate_counts(monitor.history, changes, config.population, strategy.name)
+        quota = None if isinstance(strategy, CCMOResponse) else config.population
+        counts = candidate_counts(monitor.history, changes, quota, strategy.name)
         new_candidates = sum(new for new, _ in counts)
         reevaluations = sum(reevaluated for _, reevaluated in counts)
         minima = [min((solution.objectives[i] for solution in monitor.front), default=None)
@@ -65,7 +68,7 @@ def run_compare(config_path: Path) -> int:
         rows.append(ComparisonRow(
             algorithm=strategy.name, seed=config.seed, environment_seed=environment.seed,
             generations=final.generation, population=final.population,
-            evaluation_budget=config.population * config.generations + reevaluations,
+            evaluation_budget=None if quota is None else quota * config.generations + reevaluations,
             evaluations=final.evaluations, new_candidates=new_candidates, reevaluations=reevaluations,
             feasible_final=final.feasible_population, pareto_routes_final=len(monitor.front),
             f1_min_final=minima[0], f2_min_final=minima[1], f3_min_final=minima[2],
@@ -73,9 +76,11 @@ def run_compare(config_path: Path) -> int:
             repair_astar_calls=sum(change.repair_astar_calls for change in changes),
             repair_seconds=sum(change.repair_seconds for change in changes),
             run_seconds=elapsed,
+            auxiliary_evaluations=final.auxiliary_evaluations,
+            total_evaluations=final.evaluations + final.auxiliary_evaluations,
         ))
         write_run_outputs(output / strategy.name, monitor, changes)
-        print(f"{strategy.name}: {final.evaluations} avaliações, {final.feasible_population} viáveis "
+        print(f"{strategy.name}: {rows[-1].total_evaluations} avaliações no total, {final.feasible_population} viáveis "
               f"na população final, {len(monitor.front)} rotas na fronteira final.")
 
     summary = output / "summary.csv"

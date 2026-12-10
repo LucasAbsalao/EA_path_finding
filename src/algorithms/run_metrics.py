@@ -36,6 +36,7 @@ class Generation:
     f1_mean: float | None
     f2_mean: float | None
     f3_mean: float | None
+    auxiliary_evaluations: int = 0
 
 
 def nondominated(solutions: Sequence[Solution]) -> list[Solution]:
@@ -80,7 +81,7 @@ class ChangeMetrics:
 
 
 def candidate_counts(
-    history: Sequence[Generation], changes: Sequence[ChangeMetrics], quota: int, run_id: str,
+    history: Sequence[Generation], changes: Sequence[ChangeMetrics], quota: int | None, run_id: str,
 ) -> list[tuple[int, int]]:
     by_generation = {change.generation: change.reevaluated for change in changes}
     counts = []
@@ -88,7 +89,7 @@ def candidate_counts(
     for point in history:
         reevaluated = by_generation.get(point.generation, 0)
         new = point.evaluations - previous - reevaluated
-        if new != quota:
+        if quota is not None and new != quota:
             raise RuntimeError(f"{run_id}: cota de novos candidatos divergente na geração {point.generation}")
         counts.append((new, reevaluated))
         previous = point.evaluations

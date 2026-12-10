@@ -13,6 +13,7 @@ from src.algorithms.run_metrics import ChangeMetrics, Generation, Solution, cand
 
 from .astar_reference import AStarReference, FrontComparison, compare_front
 from .metrics import HypervolumeScale
+from .static import write_solutions
 
 RUN_TABLES = ("summary.csv", "generations.csv", "changes.csv", "pareto_solutions.csv")
 
@@ -70,7 +71,8 @@ def write_run_tables(
         raise RuntimeError("faltam frentes registradas por geração")
     key = asdict(identity)
     real_changes = {change.generation for change in changes if change.changed_obstacles}
-    counts = candidate_counts(monitor.history, changes, candidate_quota, identity.run_id)
+    quota = candidate_quota if identity.algorithm != "ccmo" else None
+    counts = candidate_counts(monitor.history, changes, quota, identity.run_id)
     total_reevaluations = sum(reevaluated for _, reevaluated in counts)
     revision = 0
     last_change = None
@@ -90,8 +92,10 @@ def write_run_tables(
     final = points[-1]
     summary = {
         **key, "generations": len(points), "population": final.stats.population,
-        "evaluation_budget": candidate_quota * len(points) + total_reevaluations,
-        "evaluations": final.stats.evaluations, "new_candidate_budget": candidate_quota * len(points),
+        "evaluation_budget": None if quota is None else quota * len(points) + total_reevaluations,
+        "evaluations": final.stats.evaluations, "new_candidate_budget": None if quota is None else quota * len(points),
+        "auxiliary_evaluations": final.stats.auxiliary_evaluations,
+        "total_evaluations": final.stats.evaluations + final.stats.auxiliary_evaluations,
         "new_candidates": sum(point.new_candidates for point in points),
         "reevaluations": total_reevaluations,
         "astar_calls": final.stats.astar_calls, "run_seconds": elapsed,
@@ -108,6 +112,8 @@ def write_run_tables(
         **{f"vs_astar_{name}": value for name, value in asdict(final.comparison).items()},
     }
     write_csv(output / "summary.csv", list(summary), [summary])
+    if monitor.final_population:
+        write_solutions(output / "population.csv", monitor.final_population)
     generations = [
         {**key, **asdict(point.stats), "hypervolume": point.hypervolume,
          "feasible_rate": point.feasible_rate, "environment_revision": point.environment_revision,
@@ -136,7 +142,8 @@ def write_run_tables(
             later = None
         row = {
             **key, **asdict(event), "new_candidates": after.new_candidates,
-            "generated_offspring": after.new_candidates - event.replaced_individuals - event.reference_candidates,
+            "generated_offspring": (event.offspring_budget if quota is None
+                                    else after.new_candidates - event.replaced_individuals - event.reference_candidates),
         }
         for phase, point in zip(phases, (points[index - 1], after, later), strict=True):
             if point is not None:

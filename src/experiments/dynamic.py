@@ -80,6 +80,8 @@ def write_run_outputs(output: Path, monitor: FullPathRun, metrics: Sequence[Chan
     write_change_metrics(output / "changes.csv", metrics)
     write_history(output / "history.csv", monitor.history)
     write_solutions(output / "solutions.csv", monitor.front)
+    if monitor.final_population:
+        write_solutions(output / "population.csv", monitor.final_population)
 
 
 def run_dynamic(config_path: Path) -> int:

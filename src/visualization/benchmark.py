@@ -17,6 +17,7 @@ STYLES = {
     "full_path / continuous": ("#277862", "D"),
     "full_path / fixed": ("#a07319", "P"),
     "full_path / adaptive": ("#ab527b", "v"),
+    "full_path / ccmo": ("#2e63a3", "s"),
 }
 
 

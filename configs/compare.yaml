@@ -4,7 +4,7 @@ goal: [10, 2]
 population: 40
 generations: 24
 seed: 42
-algorithms: [continuous, fixed, adaptive]
+algorithms: [continuous, fixed, adaptive, ccmo]
 output_dir: ../results/compare
 environment:
   seed: 123

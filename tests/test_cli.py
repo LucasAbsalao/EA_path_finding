@@ -141,7 +141,7 @@ def test_compare_shares_schedule_and_evaluation_budget(tmp_path: Path) -> None:
     config.write_text(yaml.safe_dump({
         "map": str(DEMO_DIR / "demo.map"), "start": [1, 1], "goal": [10, 2],
         "output_dir": "compare", "population": 20, "generations": 4, "seed": 42,
-        "algorithms": ["continuous", "fixed", "adaptive"],
+        "algorithms": ["continuous", "fixed", "adaptive", "ccmo"],
         "environment": {"seed": 123, "changes": [
             {"generation": 2, "action": "add", "intensity": "moderada"},
             {"generation": 3, "action": "toggle", "intensity": "forte", "region": [2, 1, 10, 7]},
@@ -153,9 +153,9 @@ def test_compare_shares_schedule_and_evaluation_budget(tmp_path: Path) -> None:
     with (output / "summary.csv").open(encoding="utf-8", newline="") as file:
         rows = list(csv.DictReader(file))
     schedule = json.loads((output / "schedule.json").read_text(encoding="utf-8"))["changes"]
-    assert [row["algorithm"] for row in rows] == ["continuous", "fixed", "adaptive"]
+    assert [row["algorithm"] for row in rows] == ["continuous", "fixed", "adaptive", "ccmo"]
     assert [len(event["edits"]) for event in schedule] == [3, 2]
-    for row in rows:
+    for row in rows[:3]:
         assert row["new_candidates"] == "80"
         assert int(row["evaluations"]) == int(row["evaluation_budget"]) == 80 + int(row["reevaluations"])
         metrics_path = output / row["algorithm"] / "changes.csv"
@@ -164,3 +164,9 @@ def test_compare_shares_schedule_and_evaluation_budget(tmp_path: Path) -> None:
         assert sum(int(m["reevaluated"]) for m in metrics) == int(row["reevaluations"])
         assert [m["changed_obstacles"] for m in metrics] == ["3", "2"]
         assert all(int(m["replaced_individuals"]) + int(m["offspring_budget"]) == 20 for m in metrics)
+    ccmo = rows[-1]
+    assert ccmo["evaluation_budget"] == ""
+    assert int(ccmo["auxiliary_evaluations"]) > 0
+    assert int(ccmo["total_evaluations"]) == int(ccmo["evaluations"]) + int(ccmo["auxiliary_evaluations"])
+    with (output / "ccmo/population.csv").open(encoding="utf-8", newline="") as file:
+        assert len(list(csv.DictReader(file))) == 20
