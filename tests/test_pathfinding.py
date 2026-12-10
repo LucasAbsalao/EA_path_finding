@@ -4,7 +4,7 @@ import pytest
 
 from src.environment.grid import Grid, Point
 from src.pathfinding.astar import astar, octile_distance
-from src.pathfinding.path import path_length, validate_path
+from src.pathfinding.path import path_length, path_violation, validate_path
 
 
 def test_eight_neighbors_and_map_bounds() -> None:
@@ -81,3 +81,18 @@ def test_path_validation_rejects_bad_endpoints_and_steps() -> None:
         path_length([start, goal])
     with pytest.raises(ValueError, match="vazio"):
         path_length([])
+
+
+def test_path_violation_counts_invalid_steps_and_matches_validate_path() -> None:
+    grid = Grid((".....", ".TTT.", "....."))
+    start, goal = (0, 1), (4, 1)
+    valid = (start, (0, 0), (1, 0), (2, 0), (3, 0), (4, 0), goal)
+    one_corner_cut = (start, (1, 0), (2, 0), (3, 0), (4, 0), goal)  # (0,1)->(1,0) corta quina de (1,1)=T
+    one_obstacle = (start, (1, 1), (2, 0), (3, 0), (4, 0), goal)
+    three_obstacles = (start, (1, 1), (2, 1), (3, 1), goal)
+
+    assert path_violation(grid, valid, start, goal) == 0
+    assert validate_path(grid, valid, start, goal)
+    assert path_violation(grid, one_corner_cut, start, goal) == 1
+    assert not validate_path(grid, one_corner_cut, start, goal)
+    assert 0 < path_violation(grid, one_obstacle, start, goal) < path_violation(grid, three_obstacles, start, goal)

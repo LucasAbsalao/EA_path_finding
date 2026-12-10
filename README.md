@@ -130,6 +130,12 @@ environment:
 - Opcionalmente, `region: [x0, y0, x1, y1]` limita as candidatas ao retângulo
   com início inclusivo e fim exclusivo. O retângulo deve estar dentro do
   mapa. Origem e destino ficam fora de todas as listas de candidatas.
+- Opcionalmente, `block_size` (inteiro `≥ 1`, padrão `1`) define o lado do
+  bloco quadrado aplicado em cada ponto sorteado ou direcionado (por exemplo,
+  `block_size: 3` gera blocos `3×3` centrados no ponto). Apenas células
+  candidatas disponíveis entram no bloco; quando o orçamento restante é menor
+  que o bloco, selecionam-se as células mais próximas do centro. Se um bloco
+  desconectar origem e destino, o bloco inteiro é revertido atomicamente.
 - `leve`, `moderada` e `forte` têm como alvo 1%, 3% e 5% das células
   candidatas imediatamente antes da mudança. O alvo é arredondado para o
   inteiro mais próximo, com metades para cima. Uma região pequena pode ter

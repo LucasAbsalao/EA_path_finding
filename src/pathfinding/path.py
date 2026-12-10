@@ -33,3 +33,10 @@ def validate_path(grid: Grid, path: Sequence[Point], start: Point, goal: Point) 
         and grid.is_traversable(start)
         and all(grid.can_step(origin, destination) for origin, destination in pairwise(path))
     )
+
+
+def path_violation(grid: Grid, path: Sequence[Point], start: Point, goal: Point) -> int:
+    """Conta quantos passos violam o mapa; retorna 0 se e somente se a rota for válida."""
+    if not path or path[0] != start or path[-1] != goal or not grid.is_traversable(start):
+        return max(len(path), 1)
+    return sum(1 for origin, destination in pairwise(path) if not grid.can_step(origin, destination))

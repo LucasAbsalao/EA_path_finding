@@ -1,8 +1,11 @@
 from fractions import Fraction
 
+from random import Random
+
 import pytest
 
 from src.algorithms import ccmo, full_path_common, full_path_nsga2
+from src.algorithms.full_path_operators import RouteSearch, mutate
 from src.algorithms.response import AdaptiveRestart, ContinuousResponse, FixedRestart, ResponseStrategy
 from src.algorithms.run_metrics import candidate_counts
 from src.environment.dynamic import CellEdit, ChangeSpec, DynamicEnvironment, EnvironmentChange
@@ -57,7 +60,7 @@ def test_replacement_uses_individuals_including_clones(
     assert candidate_counts(run.history, [metrics], 10, "teste") == [(10, 0), (10, 10 - blocked)]
 
 
-def test_ccmo_filters_crossed_routes_and_restores_parents_before_tournaments(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_ccmo_evaluates_all_offspring_and_ranks_infeasible_by_cv(monkeypatch: pytest.MonkeyPatch) -> None:
     before = Grid((".....", "..T..", ".....", ".....", "....."))
     after = Grid((".....", ".....", "..T..", ".....", "....."))
     start, goal = (0, 2), (4, 2)
@@ -76,7 +79,6 @@ def test_ccmo_filters_crossed_routes_and_restores_parents_before_tournaments(mon
 
     def offspring(parents, search, count, baseline, rng):
         assert len(parents) == 4 and count == 2
-        assert all(validate_path(search.grid, parent.route, start, goal) for parent in parents.get("solution"))
         offspring_maps.append(search.grid)
         return [original_route if search.grid == before else current_route] * count
 
@@ -87,8 +89,40 @@ def test_ccmo_filters_crossed_routes_and_restores_parents_before_tournaments(mon
 
     assert noise_levels[1] > noise_levels[0]
     assert offspring_maps == [after, before]
-    assert metrics.blocked_population_routes == 4 and metrics.feasible_solutions == 4
-    assert run.history[-1].evaluations == 10
-    assert run.history[-1].auxiliary_evaluations == 6
+    # Na mudança (Opção A), reavalia todos os 4 pais no novo mapa sem restart; todos ficam bloqueados (CV > 0).
+    assert metrics.blocked_population_routes == 4
+    assert metrics.reevaluated == 4 and metrics.replaced_individuals == 0
+    assert metrics.feasible_solutions == 0
+    # 4 (g1) + 4 (reavaliação g2) + 4 (off1 U off2 na g2) = 12; auxiliar: 4 (g1) + 4 (g2) = 8.
+    assert run.history[-1].evaluations == 12
+    assert run.history[-1].feasible_evaluations == 6
+    assert run.history[-1].auxiliary_evaluations == 8
+    # População final mantém as 2 viáveis (maior prioridade) + 2 inviáveis (menor prioridade).
     assert len(run.final_population) == 4
-    assert all(validate_path(after, solution.route, start, goal) for solution in run.final_population)
+    assert run.history[-1].feasible_population == 2
+    assert sum(validate_path(after, s.route, start, goal) for s in run.final_population) == 2
+    # Arquivo de Pareto contém apenas rotas viáveis.
+    assert run.front and all(validate_path(after, s.route, start, goal) for s in run.front)
+
+
+def test_ccmo_prefers_lower_cv_and_mutates_infeasible_route() -> None:
+    grid = Grid((".....", ".TTT.", "....."))
+    start, goal = (0, 1), (4, 1)
+    low_cv = (start, (1, 0), (2, 0), (3, 0), (4, 0), goal)  # CV = 1 (quina em (1,1))
+    high_cv = (start, (1, 1), (2, 1), (3, 1), goal)         # CV = 4 (3 células T)
+
+    search = RouteSearch(grid)
+    run = full_path_common.FullPathRun()
+    evaluated = run.evaluate(search, [high_cv, low_cv], start=start, goal=goal)
+    assert run.front == []
+    assert run.feasible_evaluations == 0
+
+    from pymoo.core.problem import Problem
+    from pymoo.operators.survival.rank_and_crowding import RankAndCrowding
+
+    survivors = RankAndCrowding().do(Problem(n_obj=2, n_ieq_constr=1), evaluated, n_survive=1)
+    assert survivors.get("solution")[0].route == low_cv
+
+    # Mutação em rota inviável escolhe nós transitáveis e não lança ValueError.
+    mutated = mutate(high_cv, search, Random(0), noise_only=True)
+    assert mutated[0] == start and mutated[-1] == goal

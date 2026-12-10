@@ -24,6 +24,7 @@ class ChangeSpec:
     action: str
     intensity: str
     region: Region | None = None
+    block_size: int = 1
 
     @classmethod
     def from_mapping(cls, value: Any) -> "ChangeSpec":
@@ -34,13 +35,18 @@ class ChangeSpec:
             if not isinstance(region, list) or len(region) != 4 or any(type(x) is not int for x in region):
                 raise ValueError("region deve conter quatro inteiros [x0, y0, x1, y1]")
             region = tuple(region)
-        return cls(value.get("generation"), value.get("action"), value.get("intensity"), region)
+        block_size = value.get("block_size", 1)
+        if type(block_size) is not int or block_size < 1:
+            raise ValueError("block_size deve ser um inteiro ≥ 1")
+        return cls(value.get("generation"), value.get("action"), value.get("intensity"), region, block_size)
 
     def candidates(self, grid: Grid, start: Point, goal: Point) -> list[Point]:
         if self.action not in ("add", "remove", "toggle"):
             raise ValueError("action deve ser add, remove ou toggle")
         if self.intensity not in tuple(INTENSITIES):
             raise ValueError("intensity deve ser leve, moderada ou forte")
+        if type(self.block_size) is not int or self.block_size < 1:
+            raise ValueError("block_size deve ser um inteiro ≥ 1")
         x0, y0, x1, y1 = self.region or (0, 0, grid.width, grid.height)
         if not (0 <= x0 < x1 <= grid.width and 0 <= y0 < y1 <= grid.height):
             raise ValueError("region deve ser não vazia e estar dentro do mapa")
@@ -112,6 +118,18 @@ def _replacement(symbol: str) -> str:
     return "." if symbol in OBSTACLES else "T"
 
 
+def _block_cells(center: Point, size: int) -> tuple[Point, ...]:
+    if size == 1:
+        return (center,)
+    cx, cy = center
+    offset = size // 2
+    return tuple(
+        (x, y)
+        for y in range(cy - offset, cy - offset + size)
+        for x in range(cx - offset, cx - offset + size)
+    )
+
+
 def _check_generations(specs: Sequence[ChangeSpec]) -> None:
     previous = 1
     for spec in specs:
@@ -162,19 +180,36 @@ class DynamicEnvironment:
                     point = next(cell for cell in fallback if cell in pending)
                 priority.pop(point, None)
                 pending.remove(point)
-                x, y = point
-                before = rows[y][x]
-                after = _replacement(before)
-                _apply_cell(rows, point, after)
-                if after in OBSTACLES and point in required:
+                block = [cell for cell in _block_cells(point, spec.block_size)
+                         if cell == point or cell in pending]
+                remaining = target - len(edits)
+                if len(block) > remaining:
+                    cx, cy = point
+                    block.sort(key=lambda cell: (abs(cell[0] - cx) + abs(cell[1] - cy), cell[1], cell[0]))
+                    block = block[:remaining]
+                changes_in_block = []
+                needs_check = False
+                for cell in block:
+                    x, y = cell
+                    before = rows[y][x]
+                    after = _replacement(before)
+                    _apply_cell(rows, cell, after)
+                    changes_in_block.append((cell, before, after))
+                    if after in OBSTACLES and cell in required:
+                        needs_check = True
+                if needs_check:
                     route = astar(Grid(tuple(rows)), start, goal)
                     if route is None:
-                        _apply_cell(rows, point, before)
+                        for cell, before, _ in changes_in_block:
+                            _apply_cell(rows, cell, before)
                         continue
                     required = _required_cells(route)
-                edits.append(CellEdit(point, before, after))
-                if after in OBSTACLES:
-                    active.difference_update(affected.get(point, ()))
+                for cell, before, after in changes_in_block:
+                    priority.pop(cell, None)
+                    pending.discard(cell)
+                    edits.append(CellEdit(cell, before, after))
+                    if after in OBSTACLES:
+                        active.difference_update(affected.get(cell, ()))
             updated = Grid(tuple(rows)) if edits else current
             changes.append(EnvironmentChange(spec, len(candidates), tuple(edits), current, updated))
             current = updated

@@ -108,6 +108,14 @@ def mutate(path: Route, search: RouteSearch, rng: Random, *, noise_only: bool = 
     span = rng.randint(2, min(len(path) - 1, max(6, len(path) // 3)))
     i = rng.randrange(len(path) - span)
     j = i + span
+    if not (search.grid.is_traversable(path[i]) and search.grid.is_traversable(path[j])):
+        traversable = [idx for idx, point in enumerate(path) if search.grid.is_traversable(point)]
+        if len(traversable) < 2:
+            return path
+        pos = rng.randrange(len(traversable) - 1)
+        max_end = min(len(traversable) - 1, pos + max(2, len(traversable) // 3))
+        end = rng.randint(pos + 1, max_end)
+        i, j = traversable[pos], traversable[end]
     mode = rng.random() if not noise_only else 1.0
     if noise_only:
         weight, noise = 0.0, rng.uniform(0.5, 2.5)
