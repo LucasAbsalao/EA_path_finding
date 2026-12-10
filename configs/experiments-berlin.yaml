@@ -1,0 +1,18 @@
+map: ../data/movingai/street-map/map/Berlin_0_256.map
+scenario: ../data/movingai/street-map/scen/Berlin_0_256.map.scen
+scenario_lines: [185, 268, 351, 434, 517, 600, 683, 766, 839, 922]
+algorithms: [continuous, fixed, adaptive, ccmo]
+population: 40
+generations: 30
+seeds: [11, 19, 23, 31, 42, 53, 61, 73, 89, 97]
+output_dir: ../results/experiments-berlin-256
+environment:
+  seed: 123
+  placement: random
+  changes:
+    - generation: 10
+      action: add
+      intensity: moderada
+    - generation: 20
+      action: add
+      intensity: forte
