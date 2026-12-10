@@ -317,3 +317,31 @@ def test_dynamic_benchmark_preserves_the_same_candidate_quota(
     assert read_table(replay.parent / "replay", "history.csv")[-1]["evaluations"] == next(
         row["evaluations"] for row in summaries if row["engine"] == "full_path" and row["algorithm"] == "adaptive"
     )
+
+
+def test_parallel_workers_matches_sequential_results(tmp_path: Path) -> None:
+    base = {
+        "map": str(DEMO_DIR / "demo.map"), "scenario": str(DEMO_DIR / "demo.scen"),
+        "scenario_lines": [2], "algorithms": ["continuous", "adaptive", "ccmo"],
+        "population": 6, "generations": 3, "seeds": [1, 2],
+        "environment": {"seed": 7, "changes": [{"generation": 2, "action": "add", "intensity": "forte"}]},
+    }
+    seq_cfg = tmp_path / "seq.yaml"
+    par_cfg = tmp_path / "par.yaml"
+    bad_cfg = tmp_path / "bad.yaml"
+    seq_cfg.write_text(yaml.safe_dump({**base, "output_dir": "seq", "workers": 1}), encoding="utf-8")
+    par_cfg.write_text(yaml.safe_dump({**base, "output_dir": "par", "workers": 2}), encoding="utf-8")
+    bad_cfg.write_text(yaml.safe_dump({**base, "output_dir": "bad", "workers": 0}), encoding="utf-8")
+
+    assert main(["experiment", "--config", str(bad_cfg)]) == 2
+    assert main(["experiment", "--config", str(seq_cfg)]) == 0
+    assert main(["experiment", "--config", str(par_cfg)]) == 0
+
+    seq_batch, = (tmp_path / "seq").iterdir()
+    par_batch, = (tmp_path / "par").iterdir()
+    seq_rows = read_table(seq_batch, "summary.csv")
+    par_rows = read_table(par_batch, "summary.csv")
+    fields_to_match = ("run_id", "evaluations", "auxiliary_evaluations", "pareto_routes", "hypervolume")
+    assert [{k: r[k] for k in fields_to_match} for r in par_rows] == [
+        {k: r[k] for k in fields_to_match} for r in seq_rows
+    ]

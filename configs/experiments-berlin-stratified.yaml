@@ -4,6 +4,7 @@ scenario_lines: [185, 351, 517, 683, 839]
 algorithms: [continuous, fixed, adaptive, ccmo]
 population: 40
 generations: 30
+workers: 4
 seeds: [11, 19, 23, 31, 42, 53, 61, 73, 89, 97, 101, 103, 107, 109, 113, 127, 131, 137, 139, 149, 151, 157, 163, 167, 173, 179, 181, 191, 193, 197]
 output_dir: ../results/experiments-berlin-256-stratified
 environment:
@@ -13,8 +14,8 @@ environment:
     - generation: 10
       action: add
       intensity: moderada
-      block_size: 3
+      block_size: 5
     - generation: 20
       action: add
       intensity: forte
-      block_size: 3
+      block_size: 5

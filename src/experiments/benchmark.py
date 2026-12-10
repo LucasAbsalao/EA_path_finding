@@ -3,10 +3,13 @@
 import json
 import platform
 from collections.abc import Sequence
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from contextlib import nullcontext
 from dataclasses import asdict, replace
 from datetime import datetime, timezone
 from hashlib import sha256
 from importlib.metadata import distributions
+from multiprocessing import get_context
 from os.path import relpath
 from pathlib import Path, PureWindowsPath
 from shutil import copyfile
@@ -15,8 +18,10 @@ from time import perf_counter
 
 import yaml
 
+from src.algorithms.full_path_common import FullPathRun
 from src.algorithms.full_path_nsga2 import run_full_path
-from src.algorithms.response import STRATEGIES, parse_strategy
+from src.algorithms.response import CCMOResponse, STRATEGIES, ResponseStrategy, parse_strategy
+from src.algorithms.run_metrics import ChangeMetrics
 from src.environment.dynamic import DynamicEnvironment
 from src.environment.movingai import load_map, load_scenarios
 
@@ -49,11 +54,23 @@ def _source_sha256() -> str:
     return digest.hexdigest()
 
 
+def _execute_run(
+    environment: DynamicEnvironment, population: int, generations: int, seed: int,
+    strategy: ResponseStrategy | CCMOResponse,
+) -> tuple[FullPathRun, list[ChangeMetrics], float]:
+    started = perf_counter()
+    monitor, metrics = run_full_path(
+        environment, population, generations, seed,
+        strategy=strategy, record_fronts=True,
+    )
+    return monitor, metrics, perf_counter() - started
+
+
 def _plot_group(
     output: Path, environment: DynamicEnvironment, runs: Sequence[RunResult],
     algorithms: Sequence[str], line: int, baseline: dict[str, BaselineRun],
 ) -> None:
-    from src.visualization.benchmark import plot_benchmark_pareto, plot_quality
+    from src.visualization.benchmark import plot_benchmark_pareto, plot_objectives, plot_quality
     from src.visualization.plot import plot_routes
 
     output.mkdir(parents=True)
@@ -67,11 +84,15 @@ def _plot_group(
     for measure in ("hypervolume", "feasible_rate"):
         plot_quality(runs, algorithms, generations, output / f"{measure}.png",
                      scenario_line=line, measure=measure)
+    plot_objectives(runs, algorithms, generations, output / "objectives.png", scenario_line=line)
     plot_benchmark_pareto(runs, algorithms, output / "pareto.png", scenario_line=line,
                           baseline={run_id: ref.front for run_id, ref in baseline.items()})
 
 
 def run_benchmark(config_path: Path) -> int:
+    import matplotlib
+
+    matplotlib.use("Agg")
     from src.visualization.benchmark import plot_paired_results, plot_run_pareto, plot_times
     from src.visualization.plot import plot_routes
 
@@ -86,6 +107,9 @@ def run_benchmark(config_path: Path) -> int:
     scenario_path = config_path.parent / scenario_name
     scenario_lines = _int_list(values.get("scenario_lines"), "scenario_lines", 2)
     seeds = _int_list(values.get("seeds"), "seeds", 0)
+    workers = values.get("workers", 1)
+    if type(workers) is not int or workers < 1:
+        raise ValueError("workers deve ser um inteiro maior ou igual a 1")
     if values.get("engines", ["full_path"]) != ["full_path"]:
         raise ValueError("engines deve conter apenas full_path")
     mode = values.get("mode", "dynamic")
@@ -228,33 +252,40 @@ def run_benchmark(config_path: Path) -> int:
     case_metadata = []
     reference_rows = []
     paired_results = []
-    print(f"Lote em {output}", flush=True)
-    for line, environment in environments.items():
-        scenario = scenarios[line]
-        schedule, schedule_hash = schedules[line]
-        references = references_by_line[line]
-        for revision, reference in enumerate(references):
-            length, proximity = reference.objectives
-            reference_rows.append({
-                "scenario_line": line, "schedule_sha256": schedule_hash,
-                "environment_revision": revision, "generation": reference.generation,
-                "f1_length": length, "f2_obstacle_proximity": proximity,
-                "hypervolume": reference.hypervolume, "search_seconds": reference.search_seconds,
-                "nodes_expanded": reference.nodes_expanded,
-                "movingai_optimal_length": reference.movingai_optimal_length,
-                "movingai_match": reference.movingai_match,
-                "route": json.dumps(reference.route, separators=(",", ":")),
-            })
-        case_data = {
-            **asdict(scenario), "environment_seed": environment.seed, "schedule_sha256": schedule_hash,
-            "schedule": schedule.relative_to(output).as_posix(),
-            "new_candidate_budget": config.population * config.generations,
-        }
-        case_metadata.append(case_data)
-        group = []
-        group_baseline = {}
-        for seed in seeds:
-            for name, strategy in runs_by_algorithm.items():
+    print(f"Lote em {output} (workers={workers})", flush=True)
+    pool_context = (
+        ProcessPoolExecutor(max_workers=workers, mp_context=get_context("spawn"))
+        if workers > 1 else nullcontext()
+    )
+    with pool_context as executor:
+        for line, environment in environments.items():
+            scenario = scenarios[line]
+            schedule, schedule_hash = schedules[line]
+            references = references_by_line[line]
+            for revision, reference in enumerate(references):
+                length, proximity = reference.objectives
+                reference_rows.append({
+                    "scenario_line": line, "schedule_sha256": schedule_hash,
+                    "environment_revision": revision, "generation": reference.generation,
+                    "f1_length": length, "f2_obstacle_proximity": proximity,
+                    "hypervolume": reference.hypervolume, "search_seconds": reference.search_seconds,
+                    "nodes_expanded": reference.nodes_expanded,
+                    "movingai_optimal_length": reference.movingai_optimal_length,
+                    "movingai_match": reference.movingai_match,
+                    "route": json.dumps(reference.route, separators=(",", ":")),
+                })
+            case_data = {
+                **asdict(scenario), "environment_seed": environment.seed, "schedule_sha256": schedule_hash,
+                "schedule": schedule.relative_to(output).as_posix(),
+                "new_candidate_budget": config.population * config.generations,
+            }
+            case_metadata.append(case_data)
+            jobs = [(seed, name, strategy) for seed in seeds for name, strategy in runs_by_algorithm.items()]
+
+            def finalize_run(
+                seed: int, name: str, strategy: ResponseStrategy | CCMOResponse,
+                monitor: FullPathRun, metrics: list[ChangeMetrics], elapsed: float,
+            ) -> tuple[RunResult, Path, BaselineRun | None, PairedResult | None]:
                 run_id = f"line-{line}-full_path-{name}-seed-{seed}"
                 identity = RunID(run_id, line, name, seed, schedule_hash)
                 folder = output / "runs" / run_id
@@ -268,30 +299,23 @@ def run_benchmark(config_path: Path) -> int:
                 if mode == "dynamic":
                     effective.update(algorithm=name, environment={"schedule": "schedule.json"})
                 (folder / "config.yaml").write_text(yaml.safe_dump(effective, sort_keys=False), encoding="utf-8")
-                started = perf_counter()
-                monitor, metrics = run_full_path(
-                    environment, config.population, config.generations, seed,
-                    strategy=strategy, record_fronts=True,
-                )
-                elapsed = perf_counter() - started
                 result = write_run_tables(
                     folder, identity, elapsed, monitor, metrics, scale, config.population, references,
                 )
                 reference_run = baseline.get((line, name, seed))
+                selection = representative_indices(result.final_front)
                 plot_run_pareto(result, folder / "pareto.svg",
-                                baseline=reference_run.front if reference_run else ())
+                                baseline=reference_run.front if reference_run else (),
+                                selected=selection)
+                paired = None
                 if reference_run:
-                    group_baseline[run_id] = reference_run
                     hv = result.generations[-1].hypervolume
-                    paired_results.append(PairedResult(
+                    paired = PairedResult(
                         line, name, seed, schedule_hash, reference_run.hypervolume, hv,
                         hv - reference_run.hypervolume, reference_run.seconds, elapsed,
                         100 * (elapsed / reference_run.seconds - 1),
-                    ))
-                group.append(result)
-                folders.append(folder)
+                    )
                 final_grid = environment.changes[-1].after if environment.changes else environment.initial
-                selection = representative_indices(result.final_front)
                 routes = [(f"Rota {i + 1}", result.final_front[i].route) for i in selection]
                 plot_routes(final_grid, routes,
                             scenario.start, scenario.goal, folder / "routes.png", title=run_id)
@@ -305,9 +329,40 @@ def run_benchmark(config_path: Path) -> int:
                 })
                 print(f"{run_id} concluída · {monitor.history[-1].evaluations} avaliações · {elapsed:.2f} s",
                       flush=True)
-        series = [run.identity.series for run in group if run.identity.seed == seeds[0]]
-        _plot_group(output / "figures" / f"line-{line}", environment, group, series, line, group_baseline)
-        results.extend(group)
+                return result, folder, reference_run, paired
+
+            completed: dict[tuple[int, str], tuple[RunResult, Path, BaselineRun | None, PairedResult | None]] = {}
+            if executor is None:
+                for seed, name, strategy in jobs:
+                    monitor, metrics, elapsed = _execute_run(
+                        environment, config.population, config.generations, seed, strategy,
+                    )
+                    completed[(seed, name)] = finalize_run(seed, name, strategy, monitor, metrics, elapsed)
+            else:
+                futures = {
+                    executor.submit(
+                        _execute_run, environment, config.population, config.generations, seed, strategy,
+                    ): (seed, name, strategy)
+                    for seed, name, strategy in jobs
+                }
+                for future in as_completed(futures):
+                    seed, name, strategy = futures[future]
+                    monitor, metrics, elapsed = future.result()
+                    completed[(seed, name)] = finalize_run(seed, name, strategy, monitor, metrics, elapsed)
+
+            group = []
+            group_baseline = {}
+            for seed, name, _ in jobs:
+                result, folder, reference_run, paired = completed[(seed, name)]
+                group.append(result)
+                folders.append(folder)
+                if reference_run is not None:
+                    group_baseline[result.identity.run_id] = reference_run
+                if paired is not None:
+                    paired_results.append(paired)
+            series = [run.identity.series for run in group if run.identity.seed == seeds[0]]
+            _plot_group(output / "figures" / f"line-{line}", environment, group, series, line, group_baseline)
+            results.extend(group)
 
     combine_tables(output, folders)
     write_csv(output / "astar_reference.csv", list(reference_rows[0]), reference_rows)

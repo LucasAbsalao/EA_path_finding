@@ -1,6 +1,7 @@
 """Gráficos a partir das métricas efetivamente exportadas pelo benchmark."""
 
 from collections.abc import Sequence
+from itertools import cycle
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -14,6 +15,7 @@ from src.experiments.benchmark_baseline import PairedResult
 from src.experiments.benchmark_results import RunResult
 
 from .pareto import OBJECTIVE_LABELS
+from .plot import ROUTE_STYLES
 
 CURRENT = "#215eac"
 BASELINE = "#a34d13"
@@ -56,6 +58,69 @@ def plot_quality(
         axis.xaxis.set_major_locator(MaxNLocator(integer=True))
         axis.grid(alpha=0.18)
         axis.legend()
+        figure.savefig(output, dpi=150)
+    finally:
+        plt.close(figure)
+
+
+def plot_objectives(
+    runs: Sequence[RunResult], algorithms: Sequence[str], changes: Sequence[int],
+    output: Path, *, scenario_line: int,
+) -> None:
+    """Plota a evolução de f1 e f2 (mínimo e média da população viável) por geração."""
+    panels = (
+        ("f1_min", OBJECTIVE_LABELS[0], "Mínimo da população", 0),
+        ("f1_mean", OBJECTIVE_LABELS[0], "Média da população", None),
+        ("f2_min", OBJECTIVE_LABELS[1], "Mínimo da população", 1),
+        ("f2_mean", OBJECTIVE_LABELS[1], "Média da população", None),
+    )
+    figure = plt.figure(figsize=(11, 6.8), layout="constrained")
+    try:
+        figure.suptitle(f"Evolução das funções objetivo por geração · Cenário da linha {scenario_line}")
+        layout = figure.add_gridspec(3, 2, height_ratios=(0.14, 1, 1))
+        legend_axis = figure.add_subplot(layout[0, :])
+        legend_axis.set_axis_off()
+        axes = layout[1:, :].subgridspec(2, 2).subplots(sharex=True, squeeze=False)
+        generations = np.asarray([point.stats.generation for point in runs[0].generations])
+        handles: list[Line2D] = []
+        for name in algorithms:
+            color, _ = STYLES[name]
+            handles.append(Line2D([], [], color=color, linewidth=1.8, label=name))
+        handles.append(Line2D([], [], color=ASTAR, linestyle=":", label="Referência A*"))
+        if changes:
+            handles.append(Line2D([], [], color="#78828a", linestyle="--", linewidth=1, label="Mudança programada"))
+        legend_axis.legend(handles=handles, loc="center", frameon=False, ncols=min(len(handles), 6))
+
+        for axis, (field_name, ylabel, subtitle, ref_index) in zip(axes.flat, panels, strict=True):
+            for name in algorithms:
+                color, _ = STYLES[name]
+                sample = np.asarray(
+                    [[np.nan if getattr(point.stats, field_name) is None else float(getattr(point.stats, field_name))
+                      for point in run.generations]
+                     for run in runs if run.identity.series == name],
+                    dtype=float,
+                )
+                valid = np.any(~np.isnan(sample), axis=0)
+                if np.any(valid):
+                    gens = generations[valid]
+                    med = np.nanmedian(sample[:, valid], axis=0)
+                    low = np.nanmin(sample[:, valid], axis=0)
+                    high = np.nanmax(sample[:, valid], axis=0)
+                    axis.fill_between(gens, low, high, color=color, alpha=0.12)
+                    axis.plot(gens, med, color=color, linewidth=1.8)
+            if ref_index is not None:
+                axis.step(
+                    generations, [point.reference.objectives[ref_index] for point in runs[0].generations],
+                    where="post", color=ASTAR, linestyle=":",
+                )
+            for change in changes:
+                axis.axvline(change, color="#78828a", linestyle="--", linewidth=1)
+            axis.set_title(f"{ylabel} · {subtitle}", fontsize=10)
+            axis.set_ylabel(ylabel)
+            axis.xaxis.set_major_locator(MaxNLocator(integer=True))
+            axis.grid(alpha=0.18)
+        for axis in axes[1, :]:
+            axis.set_xlabel("Geração")
         figure.savefig(output, dpi=150)
     finally:
         plt.close(figure)
@@ -115,18 +180,31 @@ def _pareto_axes(axis: Axes, points: np.ndarray, reference: Objectives) -> float
     return axis.get_xlim()[1]
 
 
-def plot_run_pareto(run: RunResult, output: Path, *, baseline: Sequence[Objectives] = ()) -> None:
+def plot_run_pareto(
+    run: RunResult, output: Path, *, baseline: Sequence[Objectives] = (),
+    selected: Sequence[int] = (),
+) -> None:
     current, previous = _front([s.objectives for s in run.final_front]), _front(baseline)
     reference = run.generations[-1].reference.objectives
-    figure, axis = plt.subplots(figsize=(6, 4), layout="constrained")
+    figure, axis = plt.subplots(figsize=(6.4, 4.2), layout="constrained")
     try:
         right = _pareto_axes(axis, np.vstack((current, previous, reference)), reference)
         _draw_front(axis, current, right, points=True)
         _draw_front(axis, previous, right, baseline=True, points=True)
+        handles = _pareto_legend(bool(baseline))
+        for index, (color, _) in zip(selected, cycle(ROUTE_STYLES)):
+            if 0 <= index < len(run.final_front):
+                obj = run.final_front[index].objectives
+                label = f"Rota {index + 1}"
+                axis.scatter(*obj, color=color, edgecolors="white", linewidths=0.9, s=75, zorder=5)
+                axis.annotate(label, xy=obj, xytext=(5, 5), textcoords="offset points",
+                              fontsize=7.5, color=color, fontweight="bold", zorder=6)
+                handles.append(Line2D([], [], color=color, marker="o", linestyle="",
+                                      markeredgecolor="white", markersize=7, label=label))
         identity = run.identity
         axis.set(title=f"{identity.algorithm} · Linha {identity.scenario_line} · Semente {identity.seed}",
                  xlabel=OBJECTIVE_LABELS[0], ylabel=OBJECTIVE_LABELS[1])
-        axis.legend(handles=_pareto_legend(bool(baseline)), fontsize=8)
+        axis.legend(handles=handles, fontsize=8)
         figure.savefig(output)
     finally:
         plt.close(figure)

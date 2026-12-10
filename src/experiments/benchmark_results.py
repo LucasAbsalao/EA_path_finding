@@ -313,6 +313,7 @@ def write_report(
         lines.append(
             f"- Linha {case} · [hipervolume](figures/line-{case}/hypervolume.png) · "
             f"[viabilidade](figures/line-{case}/feasible_rate.png) · "
+            f"[objetivos](figures/line-{case}/objectives.png) · "
             f"[frentes de atingimento de 50%](figures/line-{case}/pareto.svg)"
         )
     lines += [
