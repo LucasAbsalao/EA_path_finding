@@ -39,7 +39,13 @@ STRATEGIES = {
 }
 
 
-def parse_strategy(name: object) -> ResponseStrategy:
+class CCMOResponse:
+    name = "ccmo"
+
+
+def parse_strategy(name: object) -> ResponseStrategy | CCMOResponse:
+    if name == CCMOResponse.name:
+        return CCMOResponse()
     if not isinstance(name, str) or name not in STRATEGIES:
-        raise ValueError(f"algoritmo inválido: {name!r}. Use {', '.join(STRATEGIES)}")
+        raise ValueError(f"algoritmo inválido: {name!r}. Use {', '.join((*STRATEGIES, CCMOResponse.name))}")
     return STRATEGIES[name]()

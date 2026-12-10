@@ -240,6 +240,29 @@ plano de mudanças. A saída `results/compare/summary.csv` registra candidatos
 novos, reavaliações e resultados finais por política. O arquivo
 `schedule.json` pode ser carregado novamente no comando `dynamic`.
 
+### CCMO com duas populações
+
+`configs/compare.yaml` executa `continuous`, `fixed`, `adaptive` e `ccmo`.
+Use `algorithm: ccmo` em um YAML do comando `dynamic` ou inclua `ccmo` na
+lista `algorithms` de `compare` ou `experiment`. O CCMO exige `population`
+par. `generations` inclui a inicialização, então `2001` corresponde a 2000
+iterações evolutivas.
+
+A população principal evolui no mapa atual. A auxiliar usa o mapa original
+durante toda a execução e recebe mais ruído na inicialização por A*.
+Cada população gera `N / 2` descendentes por torneio binário, cruzamento em
+células coincidentes e mutação de trechos com A* ruidoso. As duas recebem
+os dois lotes e validam cada rota transferida no mapa de destino. Quando
+uma mudança abre vagas na população principal, o A* as repõe antes dos
+torneios. `population.csv` contém a população principal final e
+`solutions.csv`, no comparativo, contém a frente de Pareto usada nas métricas.
+
+No CSV de comparação, `evaluations` conta as avaliações de objetivos no
+mapa atual, `auxiliary_evaluations` conta as do mapa original da população
+auxiliar e `total_evaluations` soma as duas. Para o CCMO, o número de novas
+avaliações varia com a validade das rotas transferidas e com a reposição
+após mudanças. A coluna `evaluation_budget` fica vazia para essa estratégia.
+
 ## Lote de experimentação acadêmica
 
 Instale o projeto com o extra de testes descrito acima. Baixe os dois
