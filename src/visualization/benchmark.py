@@ -188,10 +188,17 @@ def plot_run_pareto(
     reference = run.generations[-1].reference.objectives
     figure, axis = plt.subplots(figsize=(6.4, 4.2), layout="constrained")
     try:
-        right = _pareto_axes(axis, np.vstack((current, previous, reference)), reference)
-        _draw_front(axis, current, right, points=True)
-        _draw_front(axis, previous, right, baseline=True, points=True)
-        handles = _pareto_legend(bool(baseline))
+        _pareto_axes(axis, np.vstack((current, previous, reference)), reference)
+        handles: list[Line2D] = []
+        if len(previous):
+            axis.scatter(*previous.T, color=BASELINE, marker="^", alpha=0.6, s=24, zorder=2.5)
+            handles.append(Line2D([], [], color=BASELINE, marker="^", linestyle="",
+                                  markersize=6, label="Lote de referência (f1 e f2)"))
+        if len(current):
+            axis.scatter(*current.T, color=CURRENT, alpha=0.75, s=26, zorder=3)
+            handles.append(Line2D([], [], color=CURRENT, marker="o", linestyle="",
+                                  markersize=5, label="Fronteira de Pareto"))
+        handles.append(Line2D([], [], color=ASTAR, marker="x", linestyle="", label="A* no mapa final"))
         for index, (color, _) in zip(selected, cycle(ROUTE_STYLES)):
             if 0 <= index < len(run.final_front):
                 obj = run.final_front[index].objectives

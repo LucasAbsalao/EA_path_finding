@@ -1,6 +1,6 @@
 map: ../data/movingai/street-map/map/Berlin_0_256.map
 scenario: ../data/movingai/street-map/scen/Berlin_0_256.map.scen
-scenario_lines: [185, 351, 517, 683, 839]
+scenario_lines: [186, 352, 518, 683, 839]
 algorithms: [continuous, fixed, adaptive, ccmo]
 population: 40
 generations: 30
