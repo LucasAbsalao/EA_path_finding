@@ -1,0 +1,22 @@
+map: ../data/movingai/street-map/map/NewYork_0_256.map
+scenario: ../data/movingai/street-map/scen/NewYork_0_256.map.scen
+scenario_lines: [185, 268, 351, 434, 517]
+algorithms: [continuous, fixed, adaptive, ccmo]
+population: 40
+generations: 30
+workers: 4
+seeds: [11, 19, 23, 31, 42, 53, 61, 73, 89, 97, 101, 103, 107, 109, 113, 127, 131, 137, 139, 149, 151, 157, 163, 167, 173, 179, 181, 191, 193, 197]
+output_dir: ../results/experiments-NewYork-256-targeted
+environment:
+  seed: 123
+  placement: targeted
+  reference_seed: 7
+  changes:
+    - generation: 10
+      action: add
+      intensity: moderada
+      block_size: 5
+    - generation: 20
+      action: add
+      intensity: forte
+      block_size: 5
