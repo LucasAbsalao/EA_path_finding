@@ -6,18 +6,24 @@ O A* gera a rota de referência e alternativas para os operadores evolutivos.
 
 ## Instalação
 
-Use Python 3.11 ou posterior. A partir da raiz do repositório, no Windows PowerShell:
+Use Python 3.11 ou posterior. A partir da raiz do repositório, execute:
 
-```powershell
+Windows Powershell:
+
+```
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -e '.[test]'
 ```
 
-No Linux ou macOS, ative o ambiente com `source .venv/bin/activate`.
-Matplotlib renderiza as rotas e a fronteira de Pareto. O experimento estático usa
-NumPy, SciPy, PyYAML e pymoo. Pandas faz parte do ambiente do projeto. pytest é
-instalado com o extra `test`. O parser e o A* usam a biblioteca padrão.
+Linux & macOS:
+
+```
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -e '.[test]'
+```
+
 
 ## Execução
 
